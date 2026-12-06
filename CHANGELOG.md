@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-06
+
 ### Added
 - `scripts/bump-version.mjs` (`npm run version:check` / `npm run version:bump`) to keep all 5 version declarations synchronized.
 - `scripts/health-check.mjs` (`npm run health-check`) for zero-token local diagnostics on model aliases, baseline pricing coverage, reported vs estimated accuracy, and dedup index health.
