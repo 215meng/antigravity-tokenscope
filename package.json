@@ -139,6 +139,10 @@
     "typecheck": "tsc --noEmit",
     "typecheck:webview": "svelte-check --tsconfig ./tsconfig.webview.json",
     "test:webview": "vitest run",
+    "version:check": "node scripts/bump-version.mjs --check",
+    "version:bump": "node scripts/bump-version.mjs",
+    "health-check": "node scripts/health-check.mjs",
+    "verify": "npm run version:check && npm run typecheck && npm run typecheck:webview && npm run compile && npm run build:plugin && vitest run --testTimeout=15000",
     "usage": "npx tsx scripts/run-token-scan.ts"
   },
   "devDependencies": {
