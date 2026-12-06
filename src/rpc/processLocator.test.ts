@@ -7,11 +7,12 @@ import {
 } from './processLocator';
 
 describe('processLocator Windows support', () => {
-  it('includes Windows binary names in getProcessNames when platform is win32', () => {
-    // getProcessNames checks os.platform(), so on Windows it should return Windows binaries
+  it('returns platform-specific binary names across win32, linux, and darwin', () => {
+    expect(getProcessNames('win32')).toEqual(['language_server.exe', 'language_server_windows_x64.exe', 'language_server']);
+    expect(getProcessNames('linux', 'x64')).toEqual(['language_server_linux_x64']);
+    expect(getProcessNames('darwin', 'arm64')).toEqual(['language_server_macos_arm', 'language_server_macos']);
     if (process.platform === 'win32') {
-      const names = getProcessNames();
-      expect(names).toEqual(['language_server.exe', 'language_server_windows_x64.exe', 'language_server']);
+      expect(getProcessNames()).toEqual(['language_server.exe', 'language_server_windows_x64.exe', 'language_server']);
     }
   });
 

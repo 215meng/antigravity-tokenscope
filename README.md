@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="plugin-template/assets/logo.svg" width="84" alt="Antigravity TokenScope Logo" />
+<img src="icon.png" width="84" alt="Antigravity TokenScope Logo" />
 
 # Antigravity TokenScope
 

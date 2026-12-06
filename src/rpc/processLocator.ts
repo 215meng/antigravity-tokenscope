@@ -218,7 +218,7 @@ export function parseWindowsProcessCandidates(stdout: string): ProcessCandidate[
     return [];
   }
 
-  const validProcessNames = new Set(getProcessNames().map((name) => name.toLowerCase()));
+  const validProcessNames = new Set(getProcessNames('win32').map((name) => name.toLowerCase()));
   const candidates: ProcessCandidate[] = [];
 
   for (const rawItem of items) {
@@ -324,9 +324,10 @@ export function isAntigravityProcess(command: string): boolean {
     || command.toLowerCase().includes('\\antigravity\\');
 }
 
-export function getProcessNames(): string[] {
-  const platform = os.platform();
-  const arch = os.arch();
+export function getProcessNames(
+  platform: NodeJS.Platform = os.platform(),
+  arch: string = os.arch()
+): string[] {
   if (platform === 'darwin') {
     return arch === 'arm64'
       ? ['language_server_macos_arm', 'language_server_macos']

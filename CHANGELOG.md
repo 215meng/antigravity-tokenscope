@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-06
+
+### Fixed
+- **Cross-Platform Process Locator**: Fixed `parseWindowsProcessCandidates()` in `src/rpc/processLocator.ts` using host `os.platform()` instead of `'win32'`, which caused CI unit tests to fail on Linux runners.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added
