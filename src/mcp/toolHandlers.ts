@@ -25,28 +25,48 @@ type SummaryArgs = {
 const MAX_TRAJECTORY_SAFE_BYTES = 700 * 1024;
 const DEFAULT_MAX_VIEW_SESSIONS = 150;
 
-let cachedBoundedEntry: { key: string; state: DashboardState } | undefined;
+const boundedStateCache = new WeakMap<DashboardState['sessions'], Map<string, DashboardState>>();
 
 export function buildBoundedDashboardState(
   state: DashboardState,
   maxSessions = DEFAULT_MAX_VIEW_SESSIONS
 ): DashboardState {
-  const cacheKey = [
+  const heatmap = state.analytics?.activityHeatmap;
+  const heatmapLastDate = heatmap && heatmap.length > 0 ? heatmap[heatmap.length - 1]?.date ?? '' : '';
+  const cacheKey = JSON.stringify([
     maxSessions,
+    state.rootPath,
+    state.config.useRpcExport,
+    state.config.exportStepsJsonl,
+    state.config.pollIntervalMs,
     state.lastPollAt ?? '',
     state.syncStatus,
+    state.syncMessage,
     state.exportStatus.status,
+    state.exportStatus.lastExportAt ?? '',
     state.exportStatus.lastExportedCount,
+    state.exportStatus.message,
+    heatmapLastDate,
     state.summary.sessionCount,
-    state.summary.totalTokens,
+    state.summary.activeSessionCount,
+    state.summary.archivedSessionCount,
+    state.summary.messageCount,
     state.summary.changedSessionCount,
+    state.summary.totalTokens,
+    state.summary.estimatedSessionCount,
     state.pricing.status,
+    state.pricing.totalCostUsd,
+    state.pricing.pricedModelCount,
+    state.pricing.unpricedModelCount,
     state.pricing.lastUpdatedAt ?? '',
+    state.pricing.message,
     state.sessions.length
-  ].join('|');
+  ]);
 
-  if (cachedBoundedEntry && cachedBoundedEntry.key === cacheKey) {
-    return cachedBoundedEntry.state;
+  let sessionCache = boundedStateCache.get(state.sessions);
+  const cached = sessionCache?.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   let limit = Math.min(state.sessions.length, maxSessions);
@@ -63,7 +83,11 @@ export function buildBoundedDashboardState(
     };
   }
 
-  cachedBoundedEntry = { key: cacheKey, state: candidate };
+  if (!sessionCache) {
+    sessionCache = new Map<string, DashboardState>();
+    boundedStateCache.set(state.sessions, sessionCache);
+  }
+  sessionCache.set(cacheKey, candidate);
   return candidate;
 }
 

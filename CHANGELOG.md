@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-08
+
+### Fixed
+- **Incremental Dedup Index (`v2`)**: Upgraded dedup index to `dedup-index.v2.json` (`schemaVersion: 2`) bound to `ANALYSIS_SIGNATURE_VERSION` and local `timeZone`; included `.db-wal`, `persisted.signature`, and `modelTotals` in session signatures; added SQLite `PRAGMA busy_timeout = 200` and prevented transient read errors from poisoning cached snapshots; guarded empty/zero-record `usage.jsonl` from zeroing valid estimates.
+- **SnapshotStore Durability & Reset**: Switched archive shard writes to atomic rename with Windows retry; replaced drop-on-busy `saveLock` with a coalescing serial write queue; added `SnapshotStore.clearAll()` so `resetCache()` clears all monthly archive shards; merged external shard changes by freshness timestamp.
+- **Midnight Rollover, Offline Pricing & Concurrency**: Invalidated `cachedDashboardBase` on local date rollover; enabled `BASELINE_MODEL_PRICING` fallback when remote LiteLLM pricing fetch fails; added `refreshInFlight` coalescing, `forceRefresh: true` for file-watcher refreshes, missing `await exportLock.release()`, and accurate `rpcCoverage.exportedSessions`; isolated `buildBoundedDashboardState` cache per `sessions` reference via `WeakMap` with complete scalar fingerprinting.
+- **MCP App Runtime & Low-Power UI**: Added monotonic `requestSeq` out-of-order response protection and write serialization in `createMcpAppRuntime`; replaced 60fps `requestAnimationFrame` polling in `HeaderBar` with a visibility-aware 1s `setInterval` and fixed MCP auto-refresh lockup; added midnight rollover recalculation in dashboard and sidebar apps.
+- **Heatmap, Bilingual Polish & VSIX Packaging**: Preserved heatmap scroll position across polls, localized month/year labels with keyboard focus support and viewport-clamped popovers, completed ZH/EN formatter & component localization, and excluded `artifacts/**` / `plugin-template/**` / `*.zip` in `.vscodeignore` (reducing VSIX size from ~910 KB to ~357 KB).
+
+### Changed
+- **Diagnostics & CI/Release Hardening**: Upgraded `scripts/health-check.mjs` to scan raw `usage.jsonl` before canonical fallback, reconcile disk vs persisted sessions, verify `LiteLlmPricingCatalog` directly, and exit non-zero on failures; hardened `scripts/bump-version.mjs`; expanded `.github/workflows/ci.yml` to a dual-OS (`ubuntu-latest` + `windows-latest`) matrix and fixed `workflow_dispatch` checkout/env injection safety in `.github/workflows/release.yml`.
+
 ## [1.2.1] - 2026-12-06
 
 ### Fixed

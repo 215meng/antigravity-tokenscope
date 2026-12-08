@@ -91,4 +91,47 @@ describe('webview/mcp/createMcpAppRuntime', () => {
     ]);
     expect(calls.some((c) => c.name === 'app_get_dashboard_state')).toBe(false);
   });
+
+  it('drops out-of-order older tool responses using monotonic requestSeq', async () => {
+    let callIdx = 0;
+    const resolvers: Array<(val: unknown) => void> = [];
+
+    await initMcpAppRuntime('dashboard');
+    mockAppInstance.callServerTool.mockImplementation(
+      (params: { name: string; arguments?: Record<string, unknown> }) => {
+        calls.push(params);
+        return new Promise((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+    );
+
+    // 1. Trigger a slow read (seq N)
+    dispatchHostMessage({ type: 'dashboard/ready' });
+    // 2. Trigger a faster refresh (seq N+1) while read is still pending
+    dispatchHostMessage({ type: 'dashboard/refresh' });
+
+    expect(resolvers.length).toBe(2);
+    const newerState = {
+      ...mockDashboardState,
+      summary: { ...mockDashboardState.summary, totalTokens: 12345 }
+    };
+    const staleState = {
+      ...mockDashboardState,
+      summary: { ...mockDashboardState.summary, totalTokens: 99 }
+    };
+
+    // Resolve newer request first
+    resolvers[1]({ content: [{ type: 'text', text: 'new' }], structuredContent: newerState });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(get(dashboardState)?.summary.totalTokens).toBe(12345);
+    expect(get(dashboardRefreshing)).toBe(false);
+
+    // Resolve older stale request second -> must be dropped
+    resolvers[0]({ content: [{ type: 'text', text: 'old' }], structuredContent: staleState });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(get(dashboardState)?.summary.totalTokens).toBe(12345);
+    callIdx += 1;
+    expect(callIdx).toBe(1);
+  });
 });

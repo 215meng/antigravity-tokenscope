@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DashboardSession, DashboardState } from '../types';
-import { dispatchMcpToolCall, type McpMonitorController } from './toolHandlers';
+import { buildBoundedDashboardState, dispatchMcpToolCall, type McpMonitorController } from './toolHandlers';
 
 function makeSession(index: number): DashboardSession {
   return {
@@ -143,5 +143,33 @@ describe('mcp/toolHandlers', () => {
     const controller = createController(2);
     const res = await dispatchMcpToolCall(controller, 'nonexistent_tool', {});
     expect(res.isError).toBe(true);
+  });
+
+  it('invalidates buildBoundedDashboardState when scalar fields or sessions reference change', () => {
+    const s1 = createFakeState(2);
+    const b1 = buildBoundedDashboardState(s1);
+
+    const s2 = { ...s1, syncMessage: 'Updated message', pricing: { ...s1.pricing, totalCostUsd: 0.99 } };
+    const b2 = buildBoundedDashboardState(s2);
+    expect(b2.syncMessage).toBe('Updated message');
+    expect(b2.pricing.totalCostUsd).toBe(0.99);
+
+    const s3 = createFakeState(2);
+    s3.analytics.activityHeatmap = [
+      {
+        date: '2026-12-08',
+        totalTokens: 100,
+        sessionCount: 1,
+        inputTokens: 50,
+        outputTokens: 50,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        costUsd: 0.01,
+        messageCount: 1
+      }
+    ];
+    const b3 = buildBoundedDashboardState(s3);
+    expect(b3.analytics.activityHeatmap[0]?.date).toBe('2026-12-08');
   });
 });

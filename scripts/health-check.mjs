@@ -3,12 +3,35 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vm from 'vm';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { checkVersionConsistency } from './bump-version.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
+
+const KNOWN_USAGE_KEYS = new Set([
+  'inputTokens',
+  'outputTokens',
+  'cacheReadTokens',
+  'cacheWriteTokens',
+  'thinkingOutputTokens',
+  'responseOutputTokens',
+  'reasoningTokens',
+  'totalTokens',
+  'promptTokens',
+  'completionTokens',
+  'cachedTokens',
+  'model',
+  'messageId',
+  'responseId',
+  'apiProvider',
+  'requestId',
+  'stepIndex',
+  'timestamp',
+  'providerAssignedMessageId',
+  'responseHeader'
+]);
 
 function parseCliArgs(argv) {
   const args = {
@@ -30,27 +53,51 @@ function parseCliArgs(argv) {
   return args;
 }
 
-function resolveDataDir(sessionRoot, explicitDataDir) {
-  if (explicitDataDir) return explicitDataDir;
+function resolveDataDirInfo(sessionRoot, explicitDataDir) {
+  if (explicitDataDir) {
+    return { dataDir: explicitDataDir, extraDataDirs: [] };
+  }
   const candidates = [
     path.join(sessionRoot, 'plugin_data', 'antigravity-token-monitor'),
     path.join(os.homedir(), '.gemini', 'config', 'plugin_data', 'antigravity-token-monitor'),
     path.join(sessionRoot, '.token-monitor', 'plugin-data'),
     path.join(sessionRoot, '.token-monitor')
   ];
+
+  const found = [];
   for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, 'monitor-state.json'))) {
-      return dir;
+    const stateFile = path.join(dir, 'monitor-state.json');
+    if (fs.existsSync(stateFile)) {
+      let freshness = 0;
+      try {
+        const stat = fs.statSync(stateFile);
+        freshness = stat.mtimeMs;
+        const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        if (typeof parsed?.lastPollAt === 'number' && parsed.lastPollAt > 0) {
+          freshness = parsed.lastPollAt;
+        }
+      } catch {
+      }
+      found.push({ dir, freshness });
     }
   }
-  return candidates[0];
+
+  if (found.length === 0) {
+    return { dataDir: candidates[0], extraDataDirs: [] };
+  }
+
+  found.sort((a, b) => b.freshness - a.freshness);
+  return {
+    dataDir: found[0].dir,
+    extraDataDirs: found.slice(1).map((item) => item.dir)
+  };
 }
 
 function loadCoreHelpersInMemory() {
   const virtualEntry = [
     `import { canonicalizeModelId } from './src/modelAliases';`,
-    `import { BASELINE_MODEL_PRICING } from './src/pricing/litellmPricing';`,
-    `export { canonicalizeModelId, BASELINE_MODEL_PRICING };`
+    `import { LiteLlmPricingCatalog } from './src/pricing/litellmPricing';`,
+    `export { canonicalizeModelId, LiteLlmPricingCatalog };`
   ].join('\n');
 
   const built = esbuild.buildSync({
@@ -73,15 +120,18 @@ function loadCoreHelpersInMemory() {
     module: mod,
     exports: mod.exports,
     console,
-    process
+    process,
+    fetch: globalThis.fetch
   });
   return mod.exports;
 }
 
 function loadAllPersistedSessions(dataDir) {
   const merged = {};
+  const corruptFiles = [];
+  let lastPollAt = null;
   if (!fs.existsSync(dataDir)) {
-    return merged;
+    return { sessions: merged, lastPollAt, corruptFiles };
   }
 
   const files = fs.readdirSync(dataDir)
@@ -89,32 +139,159 @@ function loadAllPersistedSessions(dataDir) {
     .sort((a, b) => (a === 'monitor-state.json' ? 1 : b === 'monitor-state.json' ? -1 : a.localeCompare(b)));
 
   for (const file of files) {
+    const filePath = path.join(dataDir, file);
     try {
-      const parsed = JSON.parse(fs.readFileSync(path.join(dataDir, file), 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (file === 'monitor-state.json' && typeof parsed?.lastPollAt === 'number') {
+        lastPollAt = parsed.lastPollAt;
+      }
       if (parsed && parsed.sessions && typeof parsed.sessions === 'object') {
         Object.assign(merged, parsed.sessions);
+      }
+    } catch (error) {
+      corruptFiles.push({
+        file,
+        error: error instanceof Error ? error.message : String(error)
+      });
+    }
+  }
+  return { sessions: merged, lastPollAt, corruptFiles };
+}
+
+function collectDiskSessionIds(sessionRoot) {
+  const diskIds = new Set();
+  const brainDir = path.join(sessionRoot, 'brain');
+  if (fs.existsSync(brainDir)) {
+    try {
+      for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
+        if (entry.isDirectory() && !entry.name.startsWith('.')) {
+          diskIds.add(entry.name);
+        }
       }
     } catch {
     }
   }
-  return merged;
-}
 
-function hasBaselinePricing(canonicalModel, baselineMap) {
-  if (!canonicalModel || canonicalModel === 'unknown') return false;
-  if (baselineMap[canonicalModel]) return true;
-  const lower = canonicalModel.toLowerCase();
-  for (const key of Object.keys(baselineMap)) {
-    if (lower === key.toLowerCase() || lower.startsWith(`${key.toLowerCase()}-`)) {
-      return true;
+  const convDir = path.join(sessionRoot, 'conversations');
+  if (fs.existsSync(convDir)) {
+    try {
+      for (const entry of fs.readdirSync(convDir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith('.db')) {
+          diskIds.add(entry.name.slice(0, -3));
+        }
+      }
+    } catch {
     }
   }
-  return false;
+  return diskIds;
 }
 
-function runHealthCheck(options) {
+function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId) {
+  const rpcRoot = path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1');
+  const rawUnmapped = new Map();
+  const unknownUsageFields = new Set();
+  let scannedFiles = 0;
+
+  if (!fs.existsSync(rpcRoot)) {
+    return { scannedFiles, rawUnmapped: [], unknownUsageFields: [] };
+  }
+
+  let sessionDirs = [];
+  try {
+    sessionDirs = fs.readdirSync(rpcRoot, { withFileTypes: true });
+  } catch {
+    return { scannedFiles, rawUnmapped: [], unknownUsageFields: [] };
+  }
+
+  for (const entry of sessionDirs) {
+    if (!entry.isDirectory()) continue;
+    const usagePath = path.join(rpcRoot, entry.name, 'usage.jsonl');
+    if (!fs.existsSync(usagePath)) continue;
+    scannedFiles += 1;
+
+    let content = '';
+    try {
+      content = fs.readFileSync(usagePath, 'utf8');
+    } catch {
+      continue;
+    }
+
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let obj;
+      try {
+        obj = JSON.parse(trimmed);
+      } catch {
+        continue;
+      }
+
+      const raw = obj?.raw;
+      const chatModel = raw?.chatModel;
+      const usageObj = chatModel?.usage ?? raw?.usage ?? obj?.usage;
+      if (usageObj && typeof usageObj === 'object' && !Array.isArray(usageObj)) {
+        for (const key of Object.keys(usageObj)) {
+          if (!KNOWN_USAGE_KEYS.has(key)) {
+            unknownUsageFields.add(key);
+          }
+        }
+      }
+
+      const rawModelCandidate =
+        raw?.responseModel
+        || chatModel?.responseModel
+        || obj?.responseModel
+        || usageObj?.model
+        || chatModel?.model
+        || obj?.model
+        || '';
+      const rawModelStr = typeof rawModelCandidate === 'string' ? rawModelCandidate.trim() : '';
+      const lowerRaw = rawModelStr.toLowerCase();
+      const isRawPlaceholderOrUnknown =
+        !rawModelStr
+        || lowerRaw === 'unknown'
+        || lowerRaw.startsWith('model_placeholder_');
+
+      if (isRawPlaceholderOrUnknown) {
+        const canonical = rawModelStr ? canonicalizeModelId(rawModelStr) : 'unknown';
+        const resolvedToPlaceholderOrUnknown =
+          canonical === 'unknown' || canonical.toLowerCase().startsWith('model_placeholder_');
+        if (resolvedToPlaceholderOrUnknown) {
+          const tokens = Number(obj?.totalTokens ?? 0) || 0;
+          const key = rawModelStr || '(empty)';
+          const existing = rawUnmapped.get(key) ?? {
+            model: canonical,
+            raw: [key],
+            tokens: 0,
+            sessions: new Set()
+          };
+          existing.tokens += tokens;
+          existing.sessions.add(entry.name);
+          rawUnmapped.set(key, existing);
+        }
+      }
+    }
+  }
+
+  return {
+    scannedFiles,
+    rawUnmapped: Array.from(rawUnmapped.values())
+      .map((item) => ({
+        model: item.model,
+        raw: item.raw,
+        tokens: item.tokens,
+        sessions: item.sessions.size
+      }))
+      .sort((a, b) => b.tokens - a.tokens),
+    unknownUsageFields: Array.from(unknownUsageFields).sort()
+  };
+}
+
+export function runHealthCheck(options = {}) {
+  const sessionRoot = options.sessionRoot ?? path.join(os.homedir(), '.gemini', 'antigravity');
   const startMs = performance.now();
-  const { canonicalizeModelId, BASELINE_MODEL_PRICING } = loadCoreHelpersInMemory();
+  const { canonicalizeModelId, LiteLlmPricingCatalog } = loadCoreHelpersInMemory();
+  const pricingCatalog = new LiteLlmPricingCatalog();
 
   // 1. Version consistency & installed plugin version
   const versionCheck = checkVersionConsistency(ROOT_DIR);
@@ -127,12 +304,22 @@ function runHealthCheck(options) {
     }
   }
 
-  // 2. Load sessions (read-only)
-  const dataDir = resolveDataDir(options.sessionRoot, options.dataDir);
-  const sessions = loadAllPersistedSessions(dataDir);
+  // 2. Load sessions (read-only) & disk reconciliation
+  const { dataDir, extraDataDirs } = resolveDataDirInfo(sessionRoot, options.dataDir ?? null);
+  const { sessions, lastPollAt, corruptFiles } = loadAllPersistedSessions(dataDir);
   const sessionList = Object.values(sessions);
+  const diskSessionIds = collectDiskSessionIds(sessionRoot);
+  const missingFromState = [];
+  for (const diskId of diskSessionIds) {
+    if (!Object.prototype.hasOwnProperty.call(sessions, diskId)) {
+      missingFromState.push(diskId);
+    }
+  }
+
   const nowMs = Date.now();
   const cutoff30d = nowMs - 30 * 24 * 60 * 60 * 1000;
+  const pollAgeHours = lastPollAt ? Number(((nowMs - lastPollAt) / 3_600_000).toFixed(1)) : null;
+  const isPollStale = lastPollAt !== null && nowMs - lastPollAt > 24 * 3_600_000;
 
   let activeCount = 0;
   let archivedCount = 0;
@@ -179,18 +366,28 @@ function runHealthCheck(options) {
     }
   }
 
-  const unmappedModels = [];
+  // 3. Scan raw usage.jsonl before canonicalizeModelId fallback hides unknown/placeholder models
+  const rawScan = scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId);
+  const unmappedMap = new Map();
+  for (const item of rawScan.rawUnmapped) {
+    unmappedMap.set(item.raw[0] ?? item.model, item);
+  }
+
   const unpricedBaselineModels = [];
   for (const stat of modelStats.values()) {
-    const isPlaceholder = stat.canonical.startsWith('MODEL_PLACEHOLDER_') || stat.canonical === 'unknown';
+    const lowerCanonical = stat.canonical.toLowerCase();
+    const isPlaceholder = lowerCanonical.startsWith('model_placeholder_') || lowerCanonical === 'unknown';
     if (isPlaceholder) {
-      unmappedModels.push({
-        model: stat.canonical,
-        raw: Array.from(stat.rawSamples).slice(0, 3),
-        tokens: stat.tokens,
-        sessions: stat.sessions
-      });
-    } else if (!hasBaselinePricing(stat.canonical, BASELINE_MODEL_PRICING)) {
+      const key = Array.from(stat.rawSamples)[0] ?? stat.canonical;
+      if (!unmappedMap.has(key)) {
+        unmappedMap.set(key, {
+          model: stat.canonical,
+          raw: Array.from(stat.rawSamples).slice(0, 3),
+          tokens: stat.tokens,
+          sessions: stat.sessions
+        });
+      }
+    } else if (!pricingCatalog.resolveModelPricing(stat.canonical)) {
       unpricedBaselineModels.push({
         model: stat.canonical,
         tokens: stat.tokens,
@@ -199,29 +396,47 @@ function runHealthCheck(options) {
       });
     }
   }
-  unmappedModels.sort((a, b) => b.tokens - a.tokens);
+
+  const unmappedModels = Array.from(unmappedMap.values()).sort((a, b) => b.tokens - a.tokens);
   unpricedBaselineModels.sort((a, b) => b.tokens - a.tokens);
 
-  // 3. Dedup index health
-  const dedupIndexPath = path.join(options.sessionRoot, '.token-monitor', 'dedup-index.v1.json');
-  let dedupIndex = { exists: false, sizeBytes: 0, indexedSessions: 0, schemaVersion: null };
-  if (fs.existsSync(dedupIndexPath)) {
-    const st = fs.statSync(dedupIndexPath);
+  // 4. Dedup index health (v2 primary, detect legacy v1)
+  const dedupV2Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v2.json');
+  const dedupV1Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v1.json');
+  const activeDedupPath = fs.existsSync(dedupV2Path) ? dedupV2Path : dedupV1Path;
+  let dedupIndex = {
+    exists: false,
+    versionFile: fs.existsSync(dedupV2Path) ? 'v2' : (fs.existsSync(dedupV1Path) ? 'v1' : null),
+    hasLegacyV1: fs.existsSync(dedupV1Path),
+    sizeBytes: 0,
+    indexedSessions: 0,
+    schemaVersion: null,
+    corrupt: false
+  };
+  if (fs.existsSync(activeDedupPath)) {
+    const st = fs.statSync(activeDedupPath);
     dedupIndex.exists = true;
     dedupIndex.sizeBytes = st.size;
     try {
-      const parsed = JSON.parse(fs.readFileSync(dedupIndexPath, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(activeDedupPath, 'utf8'));
       dedupIndex.schemaVersion = parsed?.schemaVersion ?? null;
       dedupIndex.indexedSessions = parsed?.sessions ? Object.keys(parsed.sessions).length : 0;
     } catch {
+      dedupIndex.corrupt = true;
     }
   }
 
   const estimatedRatio = recent30dCount > 0 ? recentEstimated / recent30dCount : 0;
   const dedupSizeMiB = dedupIndex.sizeBytes / (1024 * 1024);
+  const hasFailures =
+    !versionCheck.ok
+    || corruptFiles.length > 0
+    || unmappedModels.length > 0
+    || dedupIndex.corrupt;
 
-  const report = {
+  return {
     elapsedMs: Number((performance.now() - startMs).toFixed(1)),
+    hasFailures,
     version: {
       consistent: versionCheck.ok,
       repoVersion: versionCheck.expectedVersion,
@@ -230,7 +445,14 @@ function runHealthCheck(options) {
     },
     sessions: {
       dataDir,
+      extraDataDirs,
+      lastPollAt,
+      pollAgeHours,
+      isPollStale,
+      corruptFiles,
       total: sessionList.length,
+      diskTotal: diskSessionIds.size,
+      missingFromStateCount: missingFromState.length,
       active: activeCount,
       archived: archivedCount,
       recent30d: recent30dCount,
@@ -242,16 +464,16 @@ function runHealthCheck(options) {
     },
     models: {
       distinctCanonicalModels: modelStats.size,
+      scannedUsageFiles: rawScan.scannedFiles,
       unmappedModels,
-      unpricedBaselineModels
+      unpricedBaselineModels,
+      unknownUsageFields: rawScan.unknownUsageFields
     },
     dedupIndex: {
       ...dedupIndex,
       sizeMiB: Number(dedupSizeMiB.toFixed(2))
     }
   };
-
-  return report;
 }
 
 function printHumanReport(r) {
@@ -265,19 +487,35 @@ function printHumanReport(r) {
   console.log(`${statusTag(verOk, r.version.consistent)} 1. 版本一致性: 仓库 v${r.version.repoVersion}` +
     (r.version.installedVersion ? ` | 本机已安装 v${r.version.installedVersion}` : ' | 本机尚未安装'));
 
-  console.log(`[INFO] 2. 会话统计 (${r.sessions.dataDir})`);
-  console.log(`       总会话 ${r.sessions.total} (活跃 ${r.sessions.active} / 归档 ${r.sessions.archived}) | 近30天活跃 ${r.sessions.recent30d}`);
+  const stateFilesOk = r.sessions.corruptFiles.length === 0;
+  const stateFreshOk = !r.sessions.isPollStale;
+  console.log(`${statusTag(stateFilesOk && stateFreshOk, stateFilesOk)} 2. 会话账本 (${r.sessions.dataDir})`);
+  console.log(`       入账会话 ${r.sessions.total} (活跃 ${r.sessions.active} / 归档 ${r.sessions.archived}) | 磁盘会话 ${r.sessions.diskTotal} | 漏采差异 ${r.sessions.missingFromStateCount} | 近30天 ${r.sessions.recent30d}`);
+  if (r.sessions.lastPollAt !== null) {
+    console.log(`       最近同步: ${new Date(r.sessions.lastPollAt).toLocaleString()} (${r.sessions.pollAgeHours}h 前)${r.sessions.isPollStale ? ' [STALE >24h]' : ''}`);
+  }
+  if (r.sessions.extraDataDirs.length > 0) {
+    console.log(`       提示: 发现额外数据目录: ${r.sessions.extraDataDirs.join(', ')}`);
+  }
+  if (r.sessions.corruptFiles.length > 0) {
+    for (const bad of r.sessions.corruptFiles) {
+      console.log(`       [FAIL] 损坏状态文件: ${bad.file} (${bad.error})`);
+    }
+  }
 
   const accuracyOk = r.sessions.recent30d === 0 || r.sessions.estimatedRatioPct <= 15;
   console.log(`${statusTag(accuracyOk, true)} 3. 采集精度 (近30天): Reported=${r.sessions.recentReported}, Estimated=${r.sessions.recentEstimated} (${r.sessions.estimatedRatioPct}%) | RPC=${r.sessions.recentRpc}, FS=${r.sessions.recentFilesystem}`);
 
   const modelOk = r.models.unmappedModels.length === 0;
-  console.log(`${statusTag(modelOk, true)} 4. 模型映射与兜底计价: 共 ${r.models.distinctCanonicalModels} 个规范模型`);
+  console.log(`${statusTag(modelOk, false)} 4. 模型映射与兜底计价: 共 ${r.models.distinctCanonicalModels} 个规范模型 (已扫描 ${r.models.scannedUsageFiles} 份原始 usage.jsonl)`);
   if (r.models.unmappedModels.length > 0) {
-    console.log(`       发现 ${r.models.unmappedModels.length} 个未映射占位/未知模型 (建议补充 src/modelAliases.ts):`);
+    console.log(`       发现 ${r.models.unmappedModels.length} 个未映射占位/未知模型 (请补充 src/modelAliases.ts):`);
     for (const item of r.models.unmappedModels.slice(0, 8)) {
       console.log(`         - ${item.model} (raw: ${item.raw.join(', ')}) | ${item.tokens.toLocaleString()} tokens, ${item.sessions} sessions`);
     }
+  }
+  if (r.models.unknownUsageFields.length > 0) {
+    console.log(`       [WARN] 发现未收录的原始 usage 字段: ${r.models.unknownUsageFields.join(', ')}`);
   }
   if (r.models.unpricedBaselineModels.length > 0) {
     console.log(`       提示: ${r.models.unpricedBaselineModels.length} 个模型未在内置 BASELINE_MODEL_PRICING 中 (依赖远程 LiteLLM JSON):`);
@@ -286,19 +524,25 @@ function printHumanReport(r) {
     }
   }
 
-  const indexOk = !r.dedupIndex.exists || (r.dedupIndex.schemaVersion === 1 && r.dedupIndex.sizeMiB < 15);
-  console.log(`${statusTag(indexOk, true)} 5. 增量去重索引: ` +
+  const indexOk = !r.dedupIndex.exists || (!r.dedupIndex.corrupt && r.dedupIndex.schemaVersion === 2 && r.dedupIndex.sizeMiB < 15);
+  console.log(`${statusTag(indexOk, !r.dedupIndex.corrupt)} 5. 增量去重索引: ` +
     (r.dedupIndex.exists
-      ? `v${r.dedupIndex.schemaVersion}, ${r.dedupIndex.indexedSessions} 会话, ${r.dedupIndex.sizeMiB} MiB`
+      ? `${r.dedupIndex.versionFile} (schema v${r.dedupIndex.schemaVersion}), ${r.dedupIndex.indexedSessions} 会话, ${r.dedupIndex.sizeMiB} MiB` +
+        (r.dedupIndex.hasLegacyV1 && r.dedupIndex.versionFile === 'v2' ? ' (存在旧版 v1 索引，下次 reset 或可安全清理)' : '')
       : '尚未生成 (首次刷新后自动创建)'));
   console.log(`----------------------------------------------------------`);
   console.log(`巡检完成，耗时 ${r.elapsedMs} ms`);
 }
 
-const args = parseCliArgs(process.argv.slice(2));
-const report = runHealthCheck(args);
-if (args.json) {
-  console.log(JSON.stringify(report, null, 2));
-} else {
-  printHumanReport(report);
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  const args = parseCliArgs(process.argv.slice(2));
+  const report = runHealthCheck(args);
+  if (args.json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    printHumanReport(report);
+  }
+  if (report.hasFailures) {
+    process.exitCode = 1;
+  }
 }

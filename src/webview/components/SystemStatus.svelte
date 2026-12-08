@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DashboardState } from '../../types';
   import { formatExportStatus, formatDate, formatNumber } from '../lib/formatters';
-  import { i18n } from '../lib/i18n';
+  import { i18n, locale } from '../lib/i18n';
 
   export let state: DashboardState;
 </script>
@@ -19,13 +19,13 @@
         <div class="status-name">{$i18n.exportPipeline}</div>
       </div>
       <div class="status-body">
-        <div class="status-value">{formatExportStatus(state.exportStatus.status)}</div>
+        <div class="status-value">{formatExportStatus(state.exportStatus.status, $locale)}</div>
         <div class="status-desc">{state.exportStatus.message}</div>
       </div>
       <div class="status-footer">
         <div class="footer-label">{$i18n.lastExportTime}</div>
         <div class="footer-value">
-          {state.exportStatus.lastExportAt ? formatDate(state.exportStatus.lastExportAt) : $i18n.neverExported}
+          {state.exportStatus.lastExportAt ? formatDate(state.exportStatus.lastExportAt, $locale) : $i18n.neverExported}
         </div>
         {#if state.exportStatus.lastExportedCount > 0}
           <div class="footer-sub">({$i18n.sessionsUnit(Number(formatNumber(state.exportStatus.lastExportedCount).replace(/,/g, '')) || state.exportStatus.lastExportedCount)})</div>

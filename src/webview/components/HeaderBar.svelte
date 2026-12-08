@@ -12,13 +12,24 @@
 
   let timeRemaining = 0;
   let progress = 0;
-  let animationFrameId: number;
+  let intervalId: ReturnType<typeof setInterval> | null = null;
   let firedAutoRefresh = false;
   let lastSeenPollAt: number | undefined;
   let lastAutoRefreshAt = 0;
+  let wasRefreshing = false;
+
+  $: {
+    if (wasRefreshing && !isRefreshing) {
+      firedAutoRefresh = false;
+    }
+    wasRefreshing = isRefreshing;
+  }
 
   function tick() {
-    if (state.lastPollAt && state.config.pollIntervalMs && state.syncStatus === 'idle') {
+    if (typeof document !== 'undefined' && document.hidden) {
+      return;
+    }
+    if (state.lastPollAt && state.config.pollIntervalMs && state.syncStatus === 'idle' && !isRefreshing) {
       // Reset auto-refresh flag when a new poll result arrives
       if (lastSeenPollAt !== state.lastPollAt) {
         lastSeenPollAt = state.lastPollAt;
@@ -31,8 +42,9 @@
       timeRemaining = Math.ceil(remaining / 1000);
       progress = 1 - (remaining / state.config.pollIntervalMs);
 
-      // Trigger auto-refresh when countdown reaches 0, respecting 30s minimum cooldown
-      if (remaining === 0 && !firedAutoRefresh && now - lastAutoRefreshAt >= 30_000) {
+      const minCooldown = Math.max(10_000, Math.floor(state.config.pollIntervalMs / 2));
+      // Trigger auto-refresh when countdown reaches 0, respecting cooldown
+      if (remaining === 0 && !firedAutoRefresh && now - lastAutoRefreshAt >= minCooldown) {
         firedAutoRefresh = true;
         lastAutoRefreshAt = now;
         vscodeApi.postMessage({ type: 'dashboard/autoRefresh' });
@@ -40,20 +52,34 @@
     } else {
       timeRemaining = 0;
       progress = 0;
-      // Reset flag when sync is running so next idle cycle can fire again
-      if (state.syncStatus === 'running') {
+      if (isRefreshing) {
         firedAutoRefresh = false;
       }
     }
-    animationFrameId = requestAnimationFrame(tick);
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && !document.hidden) {
+      tick();
+    }
   }
 
   onMount(() => {
-    animationFrameId = requestAnimationFrame(tick);
+    tick();
+    intervalId = setInterval(tick, 1000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
   });
 
   onDestroy(() => {
-    cancelAnimationFrame(animationFrameId);
+    if (intervalId !== null) {
+      clearInterval(intervalId);
+      intervalId = null;
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
   });
 
   function handleRefresh() {

@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { RpcArtifactManifest, SessionParsePlan, SessionScanCandidate } from '../types';
 import { RpcArtifactStore } from '../storage/rpcArtifactStore';
 
-const ANALYSIS_SIGNATURE_VERSION = 'analysis-v9-gemini4-neon';
+export const ANALYSIS_SIGNATURE_VERSION = 'analysis-v9-gemini4-neon';
 
 export async function resolveParsePlan(
   candidate: SessionScanCandidate,

@@ -1,4 +1,5 @@
 import type { DashboardState } from '../../types';
+import type { Locale } from './i18n';
 
 export function formatNumber(value: number): string {
   return new Intl.NumberFormat('en-US').format(value);
@@ -27,12 +28,29 @@ export function formatUsd(value: number): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(value);
 }
 
-export function formatDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleString();
+export function formatDate(timestamp: number, locale: Locale = 'en'): string {
+  return new Date(timestamp).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US');
 }
 
-export function formatRelative(timestamp: number, now: number = Date.now()): string {
+export function formatRelative(
+  timestamp: number,
+  now: number = Date.now(),
+  locale: Locale = 'en'
+): string {
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
+  if (locale === 'zh') {
+    if (seconds < 60) {
+      return `${seconds}秒前`;
+    }
+    if (seconds < 3600) {
+      return `${Math.round(seconds / 60)}分钟前`;
+    }
+    if (seconds < 86400) {
+      return `${Math.round(seconds / 3600)}小时前`;
+    }
+    return `${Math.round(seconds / 86400)}天前`;
+  }
+
   if (seconds < 60) {
     return `${seconds}s ago`;
   }
@@ -45,11 +63,30 @@ export function formatRelative(timestamp: number, now: number = Date.now()): str
   return `${Math.round(seconds / 86400)}d ago`;
 }
 
-export function formatSource(source: DashboardState['sessions'][number]['source']): string {
+export function formatSource(
+  source: DashboardState['sessions'][number]['source'],
+  locale: Locale = 'en'
+): string {
+  if (locale === 'zh') {
+    return source === 'rpc-artifact' ? 'RPC 采集' : '本地文件';
+  }
   return source === 'rpc-artifact' ? 'RPC artifact' : 'Filesystem';
 }
 
-export function formatExportStatus(status: DashboardState['exportStatus']['status']): string {
+export function formatExportStatus(
+  status: DashboardState['exportStatus']['status'],
+  locale: Locale = 'en'
+): string {
+  if (locale === 'zh') {
+    if (status === 'running') {
+      return '运行中';
+    }
+    if (status === 'error') {
+      return '异常';
+    }
+    return '空闲';
+  }
+
   if (status === 'running') {
     return 'Running';
   }

@@ -2,7 +2,7 @@
   import type { DashboardState } from '../../../types';
   import { dashboardRefreshing } from '../../lib/dashboardStore';
   import { formatRelative } from '../../lib/formatters';
-  import { i18n } from '../../lib/i18n';
+  import { i18n, locale } from '../../lib/i18n';
 
   type InsightsState = DashboardState;
   export let state: InsightsState;
@@ -25,7 +25,7 @@
         {#if isSyncRunning}
           {$i18n.syncingText}
         {:else if state.lastPollAt}
-          {formatRelative(state.lastPollAt)}
+          {formatRelative(state.lastPollAt, Date.now(), $locale)}
         {:else}
           {$i18n.notStarted}
         {/if}
@@ -42,7 +42,7 @@
           {#if state.exportStatus.status === 'running'}
             {$i18n.exportingText}
           {:else if state.exportStatus.lastExportAt}
-            {formatRelative(state.exportStatus.lastExportAt)}
+            {formatRelative(state.exportStatus.lastExportAt, Date.now(), $locale)}
           {:else}
             {$i18n.idleText}
           {/if}

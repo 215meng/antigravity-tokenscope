@@ -10,6 +10,7 @@ import {
 import {
   clearDedupIndex,
   collectSessionSignatures,
+  DEDUP_INDEX_SCHEMA_VERSION,
   loadDedupIndex,
   saveDedupIndex,
   type DedupedSessionSnapshot,
@@ -17,6 +18,7 @@ import {
   type DedupRequestClaim,
   type DedupSessionIndexEntry
 } from './dedupIndex';
+import { ANALYSIS_SIGNATURE_VERSION } from './sourceResolver';
 import {
   DailyTokenBreakdown,
   ModelTokenBreakdown,
@@ -107,7 +109,7 @@ export async function deduplicateSessionsFromArtifacts(
 
   for (const [sessionId, persisted] of sessionEntries) {
     const records = parsedBySession.get(sessionId);
-    const snapshot = await computeSessionSnapshotFromDisk(
+    const { snapshot } = await computeSessionSnapshotFromDisk(
       sessionId,
       persisted,
       sessionRoot,
@@ -125,7 +127,7 @@ export async function deduplicateSessionsFromArtifacts(
 }
 
 /**
- * Incremental cross-session deduplication backed by `.token-monitor/dedup-index.v1.json`.
+ * Incremental cross-session deduplication backed by `.token-monitor/dedup-index.v2.json`.
  * Only re-reads and recomputes dirty sessions plus any sibling sessions whose requestId
  * ownership changed; produces outputs strictly equivalent to `deduplicateSessionsFromArtifacts`.
  */
@@ -145,8 +147,12 @@ export async function deduplicateSessionsIncremental(
     };
   }
 
+  const currentTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
   const [existingIndex, currentSignatures] = await Promise.all([
-    loadDedupIndex(sessionRoot),
+    loadDedupIndex(sessionRoot, {
+      analysisSignatureVersion: ANALYSIS_SIGNATURE_VERSION,
+      timeZone: currentTimeZone
+    }),
     collectSessionSignatures(sessionRoot, sessions)
   ]);
 
@@ -283,7 +289,7 @@ export async function deduplicateSessionsIncremental(
     }
 
     const records = parsedBySession.get(sessionId);
-    const snapshot = await computeSessionSnapshotFromDisk(
+    const { snapshot, skipIndexCache } = await computeSessionSnapshotFromDisk(
       sessionId,
       persisted,
       sessionRoot,
@@ -291,13 +297,15 @@ export async function deduplicateSessionsIncremental(
       ownerByRequestId
     );
 
-    nextIndexSessions[sessionId] = {
-      signature: sigInfo.signature,
-      lastModifiedMs: persisted.latest.lastModifiedMs || 0,
-      hasUsageFile: sigInfo.hasUsageFile,
-      requestClaims: claims,
-      snapshot
-    };
+    if (!skipIndexCache) {
+      nextIndexSessions[sessionId] = {
+        signature: sigInfo.signature,
+        lastModifiedMs: persisted.latest.lastModifiedMs || 0,
+        hasUsageFile: sigInfo.hasUsageFile,
+        requestClaims: claims,
+        snapshot
+      };
+    }
 
     if (snapshot) {
       nextSessions[sessionId] = applyDedupedSnapshot(persisted, snapshot);
@@ -305,7 +313,9 @@ export async function deduplicateSessionsIncremental(
   }
 
   const nextIndex: DedupIndexFile = {
-    schemaVersion: 1,
+    schemaVersion: DEDUP_INDEX_SCHEMA_VERSION,
+    analysisSignatureVersion: ANALYSIS_SIGNATURE_VERSION,
+    timeZone: currentTimeZone,
     updatedAt: Date.now(),
     sessions: nextIndexSessions
   };
@@ -386,15 +396,19 @@ async function computeSessionSnapshotFromDisk(
   sessionRoot: string,
   records: ParsedRequestRecord[] | undefined,
   ownerByRequestId: Map<string, RequestOwner>
-): Promise<DedupedSessionSnapshot | null> {
+): Promise<{ snapshot: DedupedSessionSnapshot | null; skipIndexCache: boolean }> {
   const transcriptData = await readTranscriptData(sessionRoot, sessionId);
 
   if (!records && !transcriptData) {
-    return null;
+    return { snapshot: null, skipIndexCache: false };
   }
 
-  const stepTimestamps = await loadSessionStepTimestamps(sessionRoot, sessionId, transcriptData?.stepTimestamps);
-  return aggregateSingleSession(
+  const { stepTimestamps, hadReadError } = await loadSessionStepTimestamps(
+    sessionRoot,
+    sessionId,
+    transcriptData?.stepTimestamps
+  );
+  const snapshot = aggregateSingleSession(
     sessionId,
     persisted,
     records,
@@ -402,6 +416,10 @@ async function computeSessionSnapshotFromDisk(
     stepTimestamps,
     ownerByRequestId
   );
+  return {
+    snapshot,
+    skipIndexCache: hadReadError
+  };
 }
 
 function aggregateSingleSession(
@@ -626,7 +644,7 @@ async function readSessionUsageRecords(usagePath: string): Promise<ParsedRequest
     }
   }
 
-  return records;
+  return records.length > 0 ? records : null;
 }
 
 async function readTranscriptData(
@@ -695,8 +713,9 @@ async function loadSessionStepTimestamps(
   sessionRoot: string,
   sessionId: string,
   transcriptTimestamps?: Map<number, number>
-): Promise<Map<number, number>> {
+): Promise<{ stepTimestamps: Map<number, number>; hadReadError: boolean }> {
   const stepTimestamps = new Map<number, number>();
+  let hadReadError = false;
 
   // 1. From SQLite steps table if db exists
   const dbPath = path.join(sessionRoot, 'conversations', `${sessionId}.db`);
@@ -706,6 +725,9 @@ async function loadSessionStepTimestamps(
       if (typeof DatabaseSyncCtor === 'function') {
         const db = new DatabaseSyncCtor(dbPath, { open: true, readOnly: true });
         try {
+          if (typeof db.exec === 'function') {
+            db.exec('PRAGMA busy_timeout = 200');
+          }
           const rows = db.prepare('SELECT idx, metadata FROM steps').all() as Array<{
             idx: number;
             metadata: Uint8Array | Buffer | null;
@@ -720,7 +742,11 @@ async function loadSessionStepTimestamps(
           db.close();
         }
       }
-    } catch {
+    } catch (error) {
+      const errCode = (error as NodeJS.ErrnoException | null)?.code;
+      if (errCode !== 'ENOENT') {
+        hadReadError = true;
+      }
     }
   }
 
@@ -751,7 +777,7 @@ async function loadSessionStepTimestamps(
     }
   }
 
-  return stepTimestamps;
+  return { stepTimestamps, hadReadError };
 }
 
 function extractProtoStepTimestampMs(rawMeta: Uint8Array | Buffer | null): number | undefined {

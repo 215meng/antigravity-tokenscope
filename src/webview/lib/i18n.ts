@@ -143,6 +143,7 @@ export type TranslationDict = {
   expandMoreSessions: (n: number) => string;
   collapseSessions: string;
   emptySidebarSessions: string;
+  msgShort: string;
 
   // Coverage / Status / Config / About
   coverageTitle: string;
@@ -206,7 +207,7 @@ const ZH_DICT: TranslationDict = {
   sidebarOpenDashboardTitle: '打开完整监控大屏',
 
   todayFocus: '今日用量',
-  todayLabel: 'Today',
+  todayLabel: '今日',
   monthlyCumulative: '本月累计',
   totalTokens: 'Token 总消耗量',
   totalSessions: '监控会话总数',
@@ -275,11 +276,12 @@ const ZH_DICT: TranslationDict = {
   lastActivePrefix: '活跃于',
   emptySessions: '暂无会话数据',
   recentActiveSessions: '最近活跃会话',
-  activeCountSuffix: 'active',
-  archivedCountSuffix: 'archived',
+  activeCountSuffix: '活跃',
+  archivedCountSuffix: '已归档',
   expandMoreSessions: (n) => `展开其余 ${n} 个会话`,
   collapseSessions: '收起',
   emptySidebarSessions: '暂无活跃会话',
+  msgShort: '条消息',
 
   coverageTitle: '采集覆盖率',
   coverageSubtitle: 'RPC / 本地数据源',
@@ -420,6 +422,7 @@ const EN_DICT: TranslationDict = {
   expandMoreSessions: (n) => `Show ${n} more`,
   collapseSessions: 'Collapse',
   emptySidebarSessions: 'No active sessions',
+  msgShort: 'msg',
 
   coverageTitle: 'Ingestion Coverage',
   coverageSubtitle: 'RPC & Local Store',

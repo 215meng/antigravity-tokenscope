@@ -27,7 +27,7 @@
                 {#if model.pricingStatus === 'priced' && model.costUsd !== undefined}
                   • {formatUsd(model.costUsd)}
                 {:else if model.pricingNote}
-                  • {model.pricingNote === 'No LiteLLM pricing match.' ? $i18n.noPricingMatch : model.pricingNote}
+                  • {model.pricingNote === 'No LiteLLM pricing match.' || model.pricingNote === '未匹配 LiteLLM 价格表' ? $i18n.noPricingMatch : model.pricingNote}
                 {/if}
               </span>
             </div>

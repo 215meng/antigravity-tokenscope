@@ -352,6 +352,45 @@ describe('TokenMonitorService', () => {
     expect(service.getDashboardState().syncStatus).toBe('idle');
     expect(saveSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('invalidates cachedDashboardBase across midnight, uses baseline pricing when offline, and reports true rpc exportedSessions', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 7, 23, 59, 0));
+      const sessionRoot = await mkdtemp(path.join(tmpdir(), 'antigravity-midnight-'));
+      const harness = await createStoreHarness();
+
+      const totals = buildTotals('session-1', 1_000_000);
+      totals.source = 'filesystem';
+      const service = createService({
+        sessionRoot,
+        store: harness.store,
+        scannerResults: [{ sessions: [buildCandidate(sessionRoot)], complete: true }],
+        parseResults: [totals]
+      });
+      services.push(service);
+
+      // Force offline pricing failure
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+
+      await service.initialize();
+      const beforeMidnight = service.getDashboardState();
+      expect(beforeMidnight.analytics.activityHeatmap.at(-1)?.date).toBe('2026-12-07');
+      // Offline pricing must still fall back to BASELINE_MODEL_PRICING
+      expect(beforeMidnight.pricing.totalCostUsd).toBeGreaterThan(0);
+      expect(beforeMidnight.pricing.pricedModelCount).toBe(1);
+      // exportedSessions must reflect real rpc-artifact count (0 for filesystem)
+      expect(beforeMidnight.analytics.rpcCoverage.trackedSessions).toBe(1);
+      expect(beforeMidnight.analytics.rpcCoverage.exportedSessions).toBe(0);
+
+      // Advance across midnight -> cachedDashboardBase must invalidate without refresh
+      vi.setSystemTime(new Date(2026, 11, 8, 0, 1, 0));
+      const afterMidnight = service.getDashboardState();
+      expect(afterMidnight.analytics.activityHeatmap.at(-1)?.date).toBe('2026-12-08');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 function createService(options: {

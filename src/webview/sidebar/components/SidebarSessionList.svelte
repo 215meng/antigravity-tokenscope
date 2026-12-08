@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DashboardSession } from '../../../types';
   import { formatCompact, formatRelative } from '../../lib/formatters';
-  import { i18n } from '../../lib/i18n';
+  import { i18n, locale } from '../../lib/i18n';
 
   export let sessions: DashboardSession[];
   export let onOpenSession: (sessionId: string) => void;
@@ -39,9 +39,9 @@
             <span class="session-tokens">{formatCompact(session.latest.totalTokens)}</span>
           </div>
           <div class="session-meta">
-            <span>{formatRelative(session.lastModifiedMs)}</span>
+            <span>{formatRelative(session.lastModifiedMs, Date.now(), $locale)}</span>
             <span>•</span>
-            <span>{session.messageCount} msg</span>
+            <span>{session.messageCount} {$i18n.msgShort}</span>
             {#if session.latestDelta.totalTokens > 0}
               <span class="delta">+{formatCompact(session.latestDelta.totalTokens)}</span>
             {/if}
@@ -83,7 +83,7 @@
               <span class="session-tokens">{formatCompact(session.latest.totalTokens)}</span>
             </div>
             <div class="session-meta">
-              <span>{formatRelative(session.lastModifiedMs)}</span>
+              <span>{formatRelative(session.lastModifiedMs, Date.now(), $locale)}</span>
             </div>
           </button>
         {/each}

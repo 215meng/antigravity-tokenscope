@@ -151,6 +151,39 @@ describe('SnapshotStore', () => {
     const afterStat = await fs.stat(shardPath);
     expect(Math.trunc(afterStat.mtimeMs)).toBe(Math.trunc(beforeStat.mtimeMs));
   });
+
+  it('queues concurrent saves without dropping the latest state and clears all shards on clearAll()', async () => {
+    const storagePath = await mkdtemp(path.join(tmpdir(), 'antigravity-snapshot-queue-'));
+    const store = new SnapshotStore(storagePath);
+
+    await Promise.all([
+      store.save({
+        lastPollAt: 1_710_000_001_000,
+        sessions: {
+          active: buildPersistedSession('active', 100, 'active', Date.UTC(2026, 2, 20)),
+          archivedOld: buildPersistedSession('archivedOld', 200, 'archived', Date.UTC(2026, 1, 10))
+        }
+      }),
+      store.save({
+        lastPollAt: 1_710_000_002_000,
+        sessions: {
+          active: buildPersistedSession('active', 999, 'active', Date.UTC(2026, 2, 21)),
+          archivedOld: buildPersistedSession('archivedOld', 200, 'archived', Date.UTC(2026, 1, 10))
+        }
+      })
+    ]);
+
+    const loaded = await store.load();
+    expect(loaded.lastPollAt).toBe(1_710_000_002_000);
+    expect(loaded.sessions.active?.latest.totalTokens).toBe(999);
+    expect(loaded.sessions.archivedOld?.lifecycle.status).toBe('archived');
+
+    await store.clearAll();
+    const afterClear = await store.load();
+    expect(Object.keys(afterClear.sessions)).toEqual([]);
+    const files = await fs.readdir(storagePath);
+    expect(files.some((f) => f.startsWith('monitor-state'))).toBe(false);
+  });
 });
 
 async function readJson(filePath: string): Promise<{ lastPollAt?: number; sessions: Record<string, PersistedSessionState> }> {

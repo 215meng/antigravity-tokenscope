@@ -10,9 +10,13 @@ GEMINI.md
 ARCHITECTURE.md
 install-extension.ps1
 scripts/**
+artifacts/**
+plugin-template/**
 antigravity-storage-manager/**
 coverage/**
 docs/**
+docs/demo.gif
+*.zip
 node_modules/**
 src/**
 .gitignore

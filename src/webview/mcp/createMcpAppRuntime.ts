@@ -1,7 +1,9 @@
 import { App } from '@modelcontextprotocol/ext-apps';
+import { get } from 'svelte/store';
 import type { DashboardState } from '../../types';
 import { dashboardError, dashboardRefreshing, dashboardState } from '../lib/dashboardStore';
 import { setHostMessageHandler } from '../lib/hostBridge';
+import { locale } from '../lib/i18n';
 import { applyMcpHostContext } from '../lib/themeBridge';
 
 export type McpAppViewKind = 'dashboard' | 'sidebar';
@@ -36,14 +38,28 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
     view === 'dashboard' ? 'open_token_dashboard' : 'open_token_sidebar';
 
   const app = new App(
-    { name: 'Antigravity TokenScope', version: '1.2.1' },
+    { name: 'Antigravity TokenScope', version: '1.2.2' },
     {}
   );
 
-  let inFlight = false;
+  let inFlightRead = false;
+  let activeWritePromise: Promise<void> | null = null;
+  let activeRefreshCount = 0;
+  let requestSeq = 0;
+  let lastAppliedSeq = 0;
   let hasReceivedState = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let emptyPollCount = 0;
+
+  const formatActionError = (mode: FetchMode, message: string): string => {
+    const isEn = get(locale) === 'en';
+    return isEn ? `Failed to load data (${mode}): ${message}` : `加载数据失败 (${mode}): ${message}`;
+  };
+
+  const formatConnectError = (message: string): string => {
+    const isEn = get(locale) === 'en';
+    return isEn ? `Failed to connect MCP App host: ${message}` : `无法连接到 MCP App 宿主: ${message}`;
+  };
 
   const clearPollTimer = () => {
     if (pollTimer !== null) {
@@ -69,7 +85,13 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
     }, POLL_INTERVAL_MS);
   };
 
-  const applyNewState = (state: DashboardState) => {
+  const applyNewState = (state: DashboardState, seq?: number) => {
+    if (seq !== undefined) {
+      if (seq < lastAppliedSeq) {
+        return;
+      }
+      lastAppliedSeq = seq;
+    }
     hasReceivedState = true;
     dashboardError.set(null);
     dashboardState.set(state);
@@ -77,6 +99,7 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
   };
 
   const callToolAndApply = async (
+    seq: number,
     name: string,
     args: Record<string, unknown>
   ): Promise<void> => {
@@ -93,42 +116,75 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
     if (!isDashboardState(result?.structuredContent)) {
       throw new Error(`Unexpected response format from ${name}.`);
     }
-    applyNewState(result.structuredContent);
+    applyNewState(result.structuredContent, seq);
   };
 
   const fetchState = async (mode: FetchMode): Promise<void> => {
-    if (inFlight && mode === 'read') {
+    if (mode === 'read') {
+      if (inFlightRead || activeWritePromise) {
+        return;
+      }
+      inFlightRead = true;
+      const seq = ++requestSeq;
+      try {
+        await callToolAndApply(seq, entrypointTool, {});
+      } catch (error) {
+        if (seq >= lastAppliedSeq) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(`[TokenMonitorMcpApp] Action ${mode} failed:`, error);
+          dashboardError.set(formatActionError(mode, message));
+        }
+      } finally {
+        inFlightRead = false;
+      }
       return;
     }
-    if (mode !== 'read') {
-      clearPollTimer();
-      emptyPollCount = 0;
-      dashboardRefreshing.set(true);
+
+    if (activeWritePromise) {
+      await activeWritePromise;
+      return;
     }
 
-    inFlight = true;
-    try {
-      if (mode === 'read') {
-        await callToolAndApply(entrypointTool, {});
-      } else if (mode === 'refresh') {
-        await callToolAndApply(entrypointTool, { refresh: true });
-      } else if (mode === 'exportAll') {
-        try {
-          await callToolAndApply('app_export_all', {});
-        } catch {
-          await callToolAndApply(entrypointTool, { refresh: true });
+    clearPollTimer();
+    emptyPollCount = 0;
+    activeRefreshCount += 1;
+    dashboardRefreshing.set(true);
+
+    const runWrite = (async () => {
+      const seq = ++requestSeq;
+      try {
+        if (mode === 'refresh') {
+          await callToolAndApply(seq, entrypointTool, { refresh: true });
+        } else if (mode === 'exportAll') {
+          try {
+            await callToolAndApply(seq, 'app_export_all', {});
+          } catch {
+            const fallbackSeq = ++requestSeq;
+            await callToolAndApply(fallbackSeq, entrypointTool, { refresh: true });
+          }
+        } else {
+          await callToolAndApply(seq, 'app_reset_cache', {});
         }
-      } else {
-        await callToolAndApply('app_reset_cache', {});
+      } catch (error) {
+        if (seq >= lastAppliedSeq) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.error(`[TokenMonitorMcpApp] Action ${mode} failed:`, error);
+          dashboardError.set(formatActionError(mode, message));
+        }
+      } finally {
+        activeRefreshCount = Math.max(0, activeRefreshCount - 1);
+        if (activeRefreshCount === 0) {
+          dashboardRefreshing.set(false);
+        }
       }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`[TokenMonitorMcpApp] Action ${mode} failed:`, error);
-      dashboardError.set(`加载数据失败 (${mode}): ${message}`);
+    })();
+
+    activeWritePromise = runWrite;
+    try {
+      await runWrite;
     } finally {
-      inFlight = false;
-      if (mode !== 'read') {
-        dashboardRefreshing.set(false);
+      if (activeWritePromise === runWrite) {
+        activeWritePromise = null;
       }
     }
   };
@@ -140,7 +196,8 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
 
   app.ontoolresult = (result) => {
     if (isDashboardState(result?.structuredContent)) {
-      applyNewState(result.structuredContent);
+      const seq = ++requestSeq;
+      applyNewState(result.structuredContent, seq);
       return;
     }
     void fetchState('read');
@@ -172,10 +229,8 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
         void fetchState('resetCache');
         break;
       case 'sidebar/openDashboard':
-        void app.callServerTool({ name: 'open_token_dashboard', arguments: {} }).catch(() => {});
-        break;
       case 'sidebar/openSession':
-        void fetchState('read');
+        void app.callServerTool({ name: 'open_token_dashboard', arguments: {} }).catch(() => {});
         break;
     }
   });
@@ -192,7 +247,7 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('[TokenMonitorMcpApp] Failed to connect MCP App host:', error);
-    dashboardError.set(`无法连接到 MCP App 宿主: ${message}`);
+    dashboardError.set(formatConnectError(message));
   }
 
   return app;

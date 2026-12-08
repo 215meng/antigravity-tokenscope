@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { i18n } from '../lib/i18n';
+  import { i18n, locale } from '../lib/i18n';
 </script>
 
 <article class="analytical-card">
@@ -13,7 +13,7 @@
       <ul class="info-list">
         {#each $i18n.aboutItems as item}
           <li>
-            <span class="highlight">{item.label}</span>：{item.text}
+            <span class="highlight">{item.label}</span>{$locale === 'en' ? ': ' : '：'}{item.text}
           </li>
         {/each}
       </ul>

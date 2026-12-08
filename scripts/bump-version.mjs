@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
 
 export function computeNextVersion(currentVersion, target) {
   const match = SEMVER_RE.exec(currentVersion.trim());
@@ -40,11 +40,19 @@ function extractRegexVersion(filePath, regex, label) {
   return match[2];
 }
 
-const SERVER_VERSION_RE = /(name:\s*['"]antigravity-token-monitor['"]\s*,\s*\r?\n\s*version:\s*['"])([^'"]+)(['"])/;
+const SERVER_VERSION_RE = /(name:\s*['"]antigravity-token-monitor['"]\s*,\s*version:\s*['"])([^'"]+)(['"])/;
 const RUNTIME_VERSION_RE = /(new\s+App\(\s*\{\s*name:\s*['"]Antigravity TokenScope['"]\s*,\s*version:\s*['"])([^'"]+)(['"])/;
+
+const REQUIRED_ANCHOR_FILES = [
+  'package.json',
+  'plugin-template/plugin.json',
+  'src/mcp/server.ts',
+  'src/webview/mcp/createMcpAppRuntime.ts'
+];
 
 export function readVersionSnapshot(rootDir = DEFAULT_ROOT) {
   const entries = [];
+  const missingRequiredFiles = [];
 
   const pkgPath = path.join(rootDir, 'package.json');
   if (fs.existsSync(pkgPath)) {
@@ -52,6 +60,8 @@ export function readVersionSnapshot(rootDir = DEFAULT_ROOT) {
       file: 'package.json',
       version: readJsonVersion(pkgPath, (d) => String(d.version ?? ''))
     });
+  } else {
+    missingRequiredFiles.push('package.json');
   }
 
   const lockPath = path.join(rootDir, 'package-lock.json');
@@ -72,6 +82,8 @@ export function readVersionSnapshot(rootDir = DEFAULT_ROOT) {
       file: 'plugin-template/plugin.json',
       version: readJsonVersion(pluginPath, (d) => String(d.version ?? ''))
     });
+  } else {
+    missingRequiredFiles.push('plugin-template/plugin.json');
   }
 
   const serverPath = path.join(rootDir, 'src', 'mcp', 'server.ts');
@@ -80,6 +92,8 @@ export function readVersionSnapshot(rootDir = DEFAULT_ROOT) {
       file: 'src/mcp/server.ts',
       version: extractRegexVersion(serverPath, SERVER_VERSION_RE, 'src/mcp/server.ts')
     });
+  } else {
+    missingRequiredFiles.push('src/mcp/server.ts');
   }
 
   const runtimePath = path.join(rootDir, 'src', 'webview', 'mcp', 'createMcpAppRuntime.ts');
@@ -88,15 +102,32 @@ export function readVersionSnapshot(rootDir = DEFAULT_ROOT) {
       file: 'src/webview/mcp/createMcpAppRuntime.ts',
       version: extractRegexVersion(runtimePath, RUNTIME_VERSION_RE, 'src/webview/mcp/createMcpAppRuntime.ts')
     });
+  } else {
+    missingRequiredFiles.push('src/webview/mcp/createMcpAppRuntime.ts');
+  }
+
+  if (rootDir === DEFAULT_ROOT && missingRequiredFiles.length > 0) {
+    throw new Error(`Missing required version anchor file(s): ${missingRequiredFiles.join(', ')}`);
   }
 
   return entries;
 }
 
 export function checkVersionConsistency(rootDir = DEFAULT_ROOT) {
-  const entries = readVersionSnapshot(rootDir);
+  let entries;
+  try {
+    entries = readVersionSnapshot(rootDir);
+  } catch (error) {
+    return {
+      ok: false,
+      expectedVersion: null,
+      entries: [],
+      mismatches: [],
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
   if (entries.length === 0) {
-    return { ok: false, expectedVersion: null, entries, error: 'No versioned files found.' };
+    return { ok: false, expectedVersion: null, entries, mismatches: [], error: 'No versioned files found.' };
   }
 
   const expectedVersion = entries[0].version;
@@ -111,13 +142,19 @@ export function checkVersionConsistency(rootDir = DEFAULT_ROOT) {
   };
 }
 
+function detectIndent(raw) {
+  const match = /\r?\n([ \t]+)"/.exec(raw);
+  return match ? match[1] : 2;
+}
+
 function updateJsonPreserveStyle(filePath, mutator) {
   const raw = fs.readFileSync(filePath, 'utf8');
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const hadTrailingNewline = raw.endsWith('\n');
+  const indent = detectIndent(raw);
   const parsed = JSON.parse(raw);
   mutator(parsed);
-  let serialized = JSON.stringify(parsed, null, 2).replace(/\n/g, eol);
+  let serialized = JSON.stringify(parsed, null, indent).replace(/\n/g, eol);
   if (hadTrailingNewline && !serialized.endsWith(eol)) {
     serialized += eol;
   }

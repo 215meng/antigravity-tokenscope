@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import { dashboardError, dashboardRefreshing, dashboardState } from '../lib/dashboardStore';
   import { deriveDashboardInsights } from '../lib/deriveDashboardInsights';
   import { i18n, toggleLocale } from '../lib/i18n';
@@ -10,7 +11,34 @@
   import SidebarSessionList from './components/SidebarSessionList.svelte';
   import SidebarSyncStatus from './components/SidebarSyncStatus.svelte';
 
-  $: insights = $dashboardState ? deriveDashboardInsights($dashboardState) : null;
+  function getLocalDateKey(date: Date): string {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  let todayDate = new Date();
+  let todayKey = getLocalDateKey(todayDate);
+  let dayCheckTimer: ReturnType<typeof setInterval> | null = null;
+
+  onMount(() => {
+    dayCheckTimer = setInterval(() => {
+      const now = new Date();
+      const nextKey = getLocalDateKey(now);
+      if (nextKey !== todayKey) {
+        todayKey = nextKey;
+        todayDate = now;
+        sidebarApi.postMessage({ type: 'sidebar/ready' });
+      }
+    }, 60_000);
+  });
+
+  onDestroy(() => {
+    if (dayCheckTimer !== null) {
+      clearInterval(dayCheckTimer);
+      dayCheckTimer = null;
+    }
+  });
+
+  $: insights = $dashboardState ? deriveDashboardInsights($dashboardState, todayDate) : null;
   $: isRefreshing = $dashboardRefreshing || insights?.syncStatus === 'running';
 
   function handleRefresh() {

@@ -27,8 +27,10 @@
   }
 
   function formatDateLabel(dateStr: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
     const [y, m, d] = dateStr.split('-').map(Number);
     const date = new Date(y, m - 1, d);
+    if (Number.isNaN(date.getTime())) return dateStr;
     return date.toLocaleDateString($locale === 'en' ? 'en-US' : 'zh-CN', { month: 'short', day: 'numeric' });
   }
 
@@ -48,6 +50,8 @@
         title="{formatDateLabel(bin.date)}: {formatCompact(bin.totalTokens)} tokens"
         on:mouseenter={() => hoveredBin = bin}
         on:mouseleave={() => hoveredBin = null}
+        on:focus={() => hoveredBin = bin}
+        on:blur={() => hoveredBin = null}
         role="button"
         tabindex="0"
       ></div>
@@ -61,7 +65,7 @@
       {#if hoveredBin.costUsd > 0}
         <span class="detail-cost">{formatUsd(hoveredBin.costUsd)}</span>
       {/if}
-      <span class="detail-sessions">{hoveredBin.sessionCount} session{hoveredBin.sessionCount !== 1 ? 's' : ''}</span>
+      <span class="detail-sessions">{$i18n.sessionsUnit(hoveredBin.sessionCount)}</span>
     </div>
   {/if}
 </section>

@@ -4,7 +4,7 @@ import * as path from 'path';
 import type { MonitorConfig } from '../core/config';
 import type { MonitorDisposable, MonitorLogger } from '../core/types';
 import { resolveParsePlan } from './sourceResolver';
-import { AntigravitySessionParser } from '../parser/antigravitySessionParser';
+import { AntigravitySessionParser, formatLocalDateKey } from '../parser/antigravitySessionParser';
 import { TrajectoryExporter } from '../rpc/trajectoryExporter';
 import { RpcArtifactStore } from '../storage/rpcArtifactStore';
 import { SnapshotStore } from '../storage/snapshotStore';
@@ -80,6 +80,7 @@ export class TokenMonitorService implements MonitorDisposable {
   private pendingEmit = false;
   private state: PersistedState = { sessions: {} };
   private running = false;
+  private refreshInFlight: Promise<void> | null = null;
   private exportRunning = false;
   private lastError: string | undefined;
   private lastExportError: string | undefined;
@@ -91,6 +92,7 @@ export class TokenMonitorService implements MonitorDisposable {
   private cachedDashboardBase?: {
     version: number;
     lastExportedCount: number;
+    dateKey: string;
     sessions: DashboardState['sessions'];
     summary: DashboardState['summary'];
     pricing: DashboardState['pricing'];
@@ -152,8 +154,14 @@ export class TokenMonitorService implements MonitorDisposable {
   }
 
   getDashboardState(): DashboardState {
+    const todayDateKey = formatLocalDateKey(Date.now());
     let base = this.cachedDashboardBase;
-    if (!base || base.version !== this.stateVersion || base.lastExportedCount !== this.lastExportedCount) {
+    if (
+      !base
+      || base.version !== this.stateVersion
+      || base.lastExportedCount !== this.lastExportedCount
+      || base.dateKey !== todayDateKey
+    ) {
       const sessions = Object.values(this.state.sessions)
         .map((session) => toDashboardSession(session))
         .sort(compareDashboardSessions);
@@ -170,6 +178,7 @@ export class TokenMonitorService implements MonitorDisposable {
       base = {
         version: this.stateVersion,
         lastExportedCount: this.lastExportedCount,
+        dateKey: todayDateKey,
         sessions,
         summary: {
           sessionCount: sessions.length,
@@ -214,21 +223,50 @@ export class TokenMonitorService implements MonitorDisposable {
   }
 
   async refresh(options?: { skipExport?: boolean; force?: boolean; selectiveForce?: boolean; forceExport?: boolean }): Promise<void> {
-    if (this.running) {
-      this.log('Refresh skipped: service is already running.');
-      return;
+    if (this.refreshInFlight) {
+      await this.refreshInFlight;
+      if (!options?.force) {
+        this.log('Refresh coalesced with in-flight refresh.');
+        return;
+      }
     }
 
+    const runPromise = this.performRefresh(options);
+    this.refreshInFlight = runPromise;
+    try {
+      await runPromise;
+    } finally {
+      if (this.refreshInFlight === runPromise) {
+        this.refreshInFlight = null;
+      }
+    }
+  }
+
+  private async performRefresh(options?: { skipExport?: boolean; force?: boolean; selectiveForce?: boolean; forceExport?: boolean }): Promise<void> {
     const config = this.configProvider();
     this.log(
       `Refresh requested: force=${options?.force === true} forceExport=${options?.forceExport === true} selectiveForce=${options?.selectiveForce === true} skipExport=${options?.skipExport === true}.`
     );
 
     if (!options?.force) {
-      const freshState = normalizePersistedState(await this.store.load());
-      if (freshState.lastPollAt && Date.now() - freshState.lastPollAt < config.pollIntervalMs * 0.8) {
+      const cooldownThresholdMs = config.pollIntervalMs * 0.8;
+      if (
+        this.state.lastPollAt
+        && Date.now() - this.state.lastPollAt < cooldownThresholdMs
+        && Object.keys(this.state.sessions).length > 0
+      ) {
         this.log(
-          `Refresh reused persisted state: lastPollAt=${freshState.lastPollAt} ageMs=${Date.now() - freshState.lastPollAt} thresholdMs=${config.pollIntervalMs * 0.8}.`
+          `Refresh reused in-memory state: lastPollAt=${this.state.lastPollAt} ageMs=${Date.now() - this.state.lastPollAt} thresholdMs=${cooldownThresholdMs}.`
+        );
+        this.lastError = undefined;
+        this.emit();
+        return;
+      }
+
+      const freshState = normalizePersistedState(await this.store.load());
+      if (freshState.lastPollAt && Date.now() - freshState.lastPollAt < cooldownThresholdMs) {
+        this.log(
+          `Refresh reused persisted state: lastPollAt=${freshState.lastPollAt} ageMs=${Date.now() - freshState.lastPollAt} thresholdMs=${cooldownThresholdMs}.`
         );
         this.state = freshState;
         this.bumpStateVersion();
@@ -270,7 +308,7 @@ export class TokenMonitorService implements MonitorDisposable {
                 { force: options?.forceExport === true, selectiveForce: options?.selectiveForce === true }
               )).manifests;
             } finally {
-              exportLock.release();
+              await exportLock.release();
             }
           }
         }
@@ -490,22 +528,35 @@ export class TokenMonitorService implements MonitorDisposable {
   }
 
   async resetCache(): Promise<number> {
+    if (this.refreshInFlight) {
+      await this.refreshInFlight.catch(() => {});
+    }
+
     const config = this.configProvider();
-    const artifactStore = new RpcArtifactStore(config.sessionRoot);
-    const clearedCount = await artifactStore.clearAll();
-    await clearDedupIndex(config.sessionRoot);
+    const exportLock = PollLock.forExport(config.sessionRoot);
+    const lockAcquired = await exportLock.tryAcquire();
+    let clearedCount = 0;
+    try {
+      const artifactStore = new RpcArtifactStore(config.sessionRoot);
+      clearedCount = await artifactStore.clearAll();
+      await clearDedupIndex(config.sessionRoot);
 
-    // 인메모리 상태도 완전 초기화
-    this.state = { sessions: {} };
-    this.bumpStateVersion();
-    await this.store.save(this.state);
-    this.lastExportAt = undefined;
-    this.lastExportedCount = 0;
-    this.lastError = undefined;
-    this.lastExportError = undefined;
-    this.emit();
+      // 인메모리 상태及磁盘归档分片一并彻底清空
+      this.state = { sessions: {} };
+      this.bumpStateVersion();
+      await this.store.clearAll();
+      this.lastExportAt = undefined;
+      this.lastExportedCount = 0;
+      this.lastError = undefined;
+      this.lastExportError = undefined;
+      this.emit();
+    } finally {
+      if (lockAcquired) {
+        await exportLock.release();
+      }
+    }
 
-    // 처음부터 다시 Export + Refresh
+    // 从头重新 Export + Refresh
     await this.exportNow({ force: true, refreshAfter: true });
 
     return clearedCount;
@@ -581,7 +632,7 @@ export class TokenMonitorService implements MonitorDisposable {
     }
     this.watchDebounceTimer = setTimeout(() => {
       this.watchDebounceTimer = null;
-      void this.exportNow({ force: false, refreshAfter: true });
+      void this.exportNow({ force: false, refreshAfter: true, forceRefresh: true });
     }, TokenMonitorService.WATCH_DEBOUNCE_MS);
   }
 
@@ -1073,7 +1124,7 @@ function buildDashboardAnalytics(
               totalTokens: accumulator.totalTokens
             }
           : undefined,
-        pricingSnapshot ? resolvePricing?.(model) : undefined,
+        resolvePricing?.(model),
         unavailableNote
       );
 
@@ -1113,7 +1164,7 @@ function buildDashboardAnalytics(
     let coveredTokens = 0;
     for (const [model, mb] of bucket.modelBreakdowns.entries()) {
       coveredTokens += mb.totalTokens;
-      const pricing = pricingSnapshot ? resolvePricing?.(model) : undefined;
+      const pricing = resolvePricing?.(model);
       const costResult = calculateModelCost(mb, pricing, unavailableNote);
       dayCost += costResult.costUsd ?? 0;
     }
@@ -1122,7 +1173,7 @@ function buildDashboardAnalytics(
   }
 
   const pricing: DashboardState['pricing'] = {
-    status: pricingError && !pricingSnapshot
+    status: pricingError && !pricingSnapshot && pricedModelCount === 0
       ? 'error'
       : missingModels.length === 0
         ? (pricedModelCount > 0 ? 'ready' : 'unavailable')
@@ -1138,12 +1189,13 @@ function buildDashboardAnalytics(
   };
 
   const trackedSessions = Object.keys(sessions).length;
+  const exportedSessions = sourceBreakdown['rpc-artifact'].sessionCount;
   const changedSessions = Object.values(sessions).filter(
     (persisted) => persisted.lifecycle.status === 'active' && currentLatestDelta(persisted).totalTokens > 0
   ).length;
   const rpcCoverage: RpcCoverageBreakdown = {
     trackedSessions,
-    exportedSessions: trackedSessions,
+    exportedSessions,
     skippedSessions: Math.max(0, lastExportedCount > 0 ? trackedSessions - lastExportedCount : 0),
     changedSessions
   };
@@ -1246,10 +1298,16 @@ function buildPricingMessage(
   missingModelCount: number
 ): string {
   if (pricingError && !pricingSnapshot) {
+    if (pricedModelCount > 0) {
+      return `远端 LiteLLM 拉取失败（${pricingError}），已使用内置兜底价格表估算 ${pricedModelCount} 种模型`;
+    }
     return pricingError;
   }
 
   if (!pricingSnapshot) {
+    if (pricedModelCount > 0) {
+      return `已使用内置兜底价格表估算 ${pricedModelCount} 种模型`;
+    }
     return 'LiteLLM pricing data has not been loaded yet.';
   }
 

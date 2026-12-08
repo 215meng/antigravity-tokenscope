@@ -62,7 +62,7 @@ describe('SidebarApp', () => {
   it('shows active session count in session header', () => {
     dashboardState.set(mockDashboardState);
     const { getByText } = render(SidebarApp);
-    expect(getByText('1 active')).toBeTruthy();
+    expect(getByText('1 活跃')).toBeTruthy();
   });
 
   it('displays cost when pricing is available', () => {

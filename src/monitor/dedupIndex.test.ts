@@ -253,4 +253,67 @@ describe('deduplicateSessionsIncremental', () => {
     expect(recoveredFromVersion.recomputedCount).toBe(1);
     assertStrictlyEquivalent(recoveredFromVersion.sessions, full);
   });
+
+  it('invalidates index on .db-wal changes, analysisSignatureVersion/timeZone drift, and preserves estimates when usage.jsonl has 0 valid records', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'antigravity-inc-wal-'));
+    const sessionId = 'session-wal';
+    await mkdir(path.join(root, '.token-monitor', 'rpc-cache', 'v1', sessionId), { recursive: true });
+    await mkdir(path.join(root, 'conversations'), { recursive: true });
+    await mkdir(path.join(root, 'brain', sessionId, '.system_generated', 'logs'), { recursive: true });
+
+    const t1 = Date.parse('2026-11-22T10:00:00+08:00');
+    await writeFile(
+      path.join(root, '.token-monitor', 'rpc-cache', 'v1', sessionId, 'usage.jsonl'),
+      `${makeUsageLine({
+        sessionId,
+        nativeCascadeId: sessionId,
+        timestamp: t1,
+        responseId: 'resp-wal-1',
+        inputTokens: 500,
+        outputTokens: 100
+      })}\n`,
+      'utf8'
+    );
+    await writeFile(path.join(root, 'conversations', `${sessionId}.db-wal`), 'wal-v1', 'utf8');
+
+    const sessions = { [sessionId]: makeSession(sessionId, t1) };
+    const inc1 = await deduplicateSessionsIncremental(sessions, root);
+    expect(inc1.recomputedCount).toBe(1);
+
+    // Zero-change hit
+    const inc2 = await deduplicateSessionsIncremental(sessions, root);
+    expect(inc2.usedIndex).toBe(true);
+    expect(inc2.dirtyCount).toBe(0);
+
+    // Mutate .db-wal -> signature must change
+    await writeFile(path.join(root, 'conversations', `${sessionId}.db-wal`), 'wal-v2-changed-size', 'utf8');
+    const incWal = await deduplicateSessionsIncremental(sessions, root);
+    expect(incWal.dirtyCount).toBe(1);
+    expect(incWal.recomputedCount).toBe(1);
+
+    // Mutate analysisSignatureVersion / timeZone in persisted v2 index -> must invalidate
+    const saved = JSON.parse(await readFile(getDedupIndexPath(root), 'utf8')) as Record<string, unknown>;
+    await writeFile(getDedupIndexPath(root), JSON.stringify({ ...saved, analysisSignatureVersion: 'old-version' }), 'utf8');
+    const incVer = await deduplicateSessionsIncremental(sessions, root);
+    expect(incVer.usedIndex).toBe(false);
+    expect(incVer.recomputedCount).toBe(1);
+
+    const saved2 = JSON.parse(await readFile(getDedupIndexPath(root), 'utf8')) as Record<string, unknown>;
+    await writeFile(getDedupIndexPath(root), JSON.stringify({ ...saved2, timeZone: 'America/New_York_Fake' }), 'utf8');
+    const incTz = await deduplicateSessionsIncremental(sessions, root);
+    expect(incTz.usedIndex).toBe(false);
+    expect(incTz.recomputedCount).toBe(1);
+
+    // Empty / invalid-only usage.jsonl should not wipe an existing estimated session
+    const estId = 'session-empty-usage';
+    await mkdir(path.join(root, '.token-monitor', 'rpc-cache', 'v1', estId), { recursive: true });
+    await writeFile(path.join(root, '.token-monitor', 'rpc-cache', 'v1', estId, 'usage.jsonl'), '\n{not-json}\n', 'utf8');
+    const estSession = makeSession(estId, t1);
+    estSession.latest.mode = 'estimated';
+    estSession.latest.source = 'filesystem';
+    estSession.latest.totalTokens = 777;
+    const estRes = await deduplicateSessionsIncremental({ [estId]: estSession }, root);
+    expect(estRes.sessions[estId].latest.mode).toBe('estimated');
+    expect(estRes.sessions[estId].latest.totalTokens).toBe(777);
+  });
 });

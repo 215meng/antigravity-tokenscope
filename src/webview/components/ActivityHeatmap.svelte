@@ -7,6 +7,7 @@
   export let heatmap: ActivityHeatmapBin[];
 
   let containerRef: HTMLElement;
+  let lastScrolledRangeKey = '';
 
   // Popover state
   let hoveredBin: (ActivityHeatmapBin & { isEmpty?: boolean }) | null = null;
@@ -15,6 +16,23 @@
   let popoverBelow = false;
   let popoverVisible = false;
   let hideTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  function parseValidDate(dateStr: string): Date | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      return null;
+    }
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const date = new Date(y, m - 1, d);
+    if (
+      Number.isNaN(date.getTime())
+      || date.getFullYear() !== y
+      || date.getMonth() !== m - 1
+      || date.getDate() !== d
+    ) {
+      return null;
+    }
+    return date;
+  }
 
   function hidePopoverNow() {
     if (hideTimeout) {
@@ -25,7 +43,7 @@
     hoveredBin = null;
   }
 
-  function handleCellEnter(e: MouseEvent, bin: ActivityHeatmapBin & { isEmpty?: boolean }) {
+  function showPopoverForElement(target: HTMLElement, bin: ActivityHeatmapBin & { isEmpty?: boolean }) {
     if (bin.isEmpty || bin.totalTokens === 0) {
       return;
     }
@@ -35,19 +53,34 @@
     }
     hoveredBin = bin;
 
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
     const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
+    const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
     const rawCenterX = rect.left + rect.width / 2;
+    const estimatedPopoverHeight = 250;
 
     popoverX = Math.max(130, Math.min(viewportWidth - 130, rawCenterX));
-    if (rect.top < 270) {
+    const hasRoomAbove = rect.top >= estimatedPopoverHeight + 16;
+    const hasRoomBelow = viewportHeight - rect.bottom >= estimatedPopoverHeight + 16;
+
+    if (!hasRoomAbove && hasRoomBelow) {
       popoverBelow = true;
-      popoverY = rect.bottom + 10;
-    } else {
+      popoverY = Math.min(viewportHeight - estimatedPopoverHeight - 8, rect.bottom + 10);
+    } else if (hasRoomAbove) {
       popoverBelow = false;
       popoverY = rect.top - 10;
+    } else {
+      // Fallback: place below clamped inside viewport
+      popoverBelow = true;
+      popoverY = Math.max(8, Math.min(viewportHeight - estimatedPopoverHeight - 8, rect.bottom + 10));
     }
     popoverVisible = true;
+  }
+
+  function handleCellEnter(e: MouseEvent | FocusEvent, bin: ActivityHeatmapBin & { isEmpty?: boolean }) {
+    const target = e.currentTarget as HTMLElement | null;
+    if (!target) return;
+    showPopoverForElement(target, bin);
   }
 
   function handleCellLeave() {
@@ -69,8 +102,8 @@
   });
 
   function formatDateLabel(dateStr: string): string {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const date = new Date(y, m - 1, d);
+    const date = parseValidDate(dateStr);
+    if (!date) return dateStr;
     return date.toLocaleDateString($locale === 'en' ? 'en-US' : 'zh-CN', { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
@@ -97,11 +130,10 @@
 
   $: paddedHeatmap = (() => {
     if (!heatmap.length) return [];
-    
-    const [y, m, d] = heatmap[0].date.split('-').map(Number);
-    const firstDate = new Date(y, m - 1, d);
-    const firstDayOfWeek = firstDate.getDay();
-    
+
+    const firstDate = parseValidDate(heatmap[0].date);
+    const firstDayOfWeek = firstDate ? firstDate.getDay() : 0;
+
     const padding = Array(firstDayOfWeek).fill({
       date: '',
       totalTokens: 0,
@@ -115,53 +147,73 @@
       messageCount: 0,
       isEmpty: true
     });
-    
+
     return [...padding, ...heatmap.map(b => ({ ...b, isEmpty: false }))];
   })();
 
   $: columnsCount = Math.ceil(paddedHeatmap.length / 7);
 
+  function formatMonthLabel(date: Date, isYearBoundary: boolean, loc: 'zh' | 'en'): string {
+    if (loc === 'zh') {
+      const m = `${date.getMonth() + 1}月`;
+      return isYearBoundary ? `${date.getFullYear()}年${m}` : m;
+    }
+    const m = date.toLocaleString('en-US', { month: 'short' });
+    return isYearBoundary ? `${m} ${String(date.getFullYear()).slice(-2)}` : m;
+  }
+
   $: monthLabels = (() => {
     if (paddedHeatmap.length === 0) return [];
 
+    const currentLocale = $locale;
     const labels: { name: string; span: number }[] = [];
     let currentMonth = -1;
+    let currentYear = -1;
     let span = 0;
-    
+
     for (let w = 0; w < columnsCount; w++) {
-       let weekStartDate: Date | null = null;
-       for (let d = 0; d < 7; d++) {
-         const bin = paddedHeatmap[w * 7 + d];
-         if (bin && !bin.isEmpty) {
-           const [yr, mo, da] = bin.date.split('-').map(Number);
-           weekStartDate = new Date(yr, mo - 1, da);
-           break;
-         }
-       }
-       if (weekStartDate) {
-         const m = weekStartDate.getMonth();
-         if (m !== currentMonth) {
-           if (currentMonth !== -1) {
-             labels[labels.length - 1].span = span;
-           }
-           // avoid duplicate adjacent month labels or very short spans at boundaries
-           labels.push({ name: weekStartDate.toLocaleString('en-US', { month: 'short' }), span: 1 });
-           currentMonth = m;
-           span = 1;
-         } else {
-           span++;
-         }
-       } else {
-         span++;
-       }
+      let weekStartDate: Date | null = null;
+      for (let d = 0; d < 7; d++) {
+        const bin = paddedHeatmap[w * 7 + d];
+        if (bin && !bin.isEmpty) {
+          weekStartDate = parseValidDate(bin.date);
+          if (weekStartDate) break;
+        }
+      }
+      if (weekStartDate) {
+        const m = weekStartDate.getMonth();
+        const yr = weekStartDate.getFullYear();
+        if (m !== currentMonth || yr !== currentYear) {
+          if (currentMonth !== -1) {
+            labels[labels.length - 1].span = span;
+          }
+          const isYearBoundary = currentYear !== -1 && yr !== currentYear;
+          labels.push({
+            name: formatMonthLabel(weekStartDate, isYearBoundary, currentLocale),
+            span: 1
+          });
+          currentMonth = m;
+          currentYear = yr;
+          span = 1;
+        } else {
+          span++;
+        }
+      } else {
+        span++;
+      }
     }
     if (labels.length > 0) {
       labels[labels.length - 1].span = span;
+      if (labels.length > 1 && labels[0].span < 2) {
+        labels[0].name = '';
+      }
     }
     return labels;
   })();
 
-  $: if (containerRef && heatmap.length) {
+  $: heatmapRangeKey = heatmap.length > 0 ? `${heatmap[0].date}:${heatmap[heatmap.length - 1].date}` : '';
+  $: if (containerRef && heatmapRangeKey && heatmapRangeKey !== lastScrolledRangeKey) {
+    lastScrolledRangeKey = heatmapRangeKey;
     tick().then(() => {
       setTimeout(() => {
         if (containerRef) {
@@ -217,6 +269,8 @@
                   style="background-color: var(--hm-{level}); border-color: {level === 0 ? 'var(--hm-border-0)' : 'transparent'}"
                   on:mouseenter={(e) => handleCellEnter(e, bin)}
                   on:mouseleave={handleCellLeave}
+                  on:focus={(e) => handleCellEnter(e, bin)}
+                  on:blur={handleCellLeave}
                 ></div>
               {/if}
            {/each}

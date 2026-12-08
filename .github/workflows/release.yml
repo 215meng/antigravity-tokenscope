@@ -14,14 +14,21 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       NODE_VERSION: "22"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -29,17 +36,29 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
+      - name: Install dependencies
+        run: npm ci
+
       - name: Validate release tag and version consistency
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG_NAME="${{ inputs.tag }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG_NAME="$INPUT_TAG"
           else
-            TAG_NAME="${{ github.ref_name }}"
+            TAG_NAME="$REF_NAME"
           fi
 
           if [ -z "$TAG_NAME" ]; then
             echo "::error::Missing release tag name"
+            exit 1
+          fi
+
+          if ! [[ "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG_NAME"
             exit 1
           fi
 
@@ -58,9 +77,6 @@ jobs:
           echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
           echo "PLUGIN_ZIP=artifacts/antigravity-tokenscope-v$PKG_VERSION.zip" >> "$GITHUB_ENV"
           echo "VSIX_PATH=artifacts/antigravity-tokenscope-vscode-v$PKG_VERSION.vsix" >> "$GITHUB_ENV"
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Run full verification gates
         run: |

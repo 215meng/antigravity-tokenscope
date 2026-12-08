@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DashboardSession } from '../../types';
   import { formatNumber, formatDate, formatSource } from '../lib/formatters';
-  import { i18n } from '../lib/i18n';
+  import { i18n, locale } from '../lib/i18n';
   import SparkBars from './SparkBars.svelte';
 
   export let sessions: DashboardSession[];
@@ -33,10 +33,10 @@
                 <div class="session-info">
                   <div class="session-name">{session.label}</div>
                   <div class="session-details">
-                    <span>{formatDate(session.lastModifiedMs)}</span>
+                    <span>{formatDate(session.lastModifiedMs, $locale)}</span>
                     {#if session.status === 'archived'}
                       <span class="dot-separator">•</span>
-                      <span>{$i18n.lastActivePrefix} {formatDate(session.lastSeenAt)}</span>
+                      <span>{$i18n.lastActivePrefix} {formatDate(session.lastSeenAt, $locale)}</span>
                     {/if}
                   </div>
                 </div>
@@ -47,7 +47,7 @@
                     {session.status === 'active' ? $i18n.statusActive : $i18n.statusArchived}
                   </span>
                   <span class="tag mode-{session.mode}">{session.mode === 'reported' ? $i18n.modeReported : $i18n.modeEstimated}</span>
-                  <span class="tag source-{session.source}">{formatSource(session.source)}</span>
+                  <span class="tag source-{session.source}">{formatSource(session.source, $locale)}</span>
                 </div>
               </td>
               <td class="col-messages num">

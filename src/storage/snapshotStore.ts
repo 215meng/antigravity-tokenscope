@@ -7,9 +7,12 @@ const ARCHIVE_FILE_PREFIX = 'monitor-state.archive-';
 const ARCHIVE_FILE_SUFFIX = '.json';
 
 export class SnapshotStore {
-  private saveLock = false;
+  private savingPromise: Promise<void> | null = null;
+  private pendingState: PersistedState | null = null;
+  private clearRequested = false;
   private readonly savedArchiveDigestByMonth = new Map<string, string>();
   private readonly savedArchivedSessionToMonth = new Map<string, string>();
+  private readonly savedArchiveFileStatByMonth = new Map<string, string>();
   constructor(private readonly storageDir: string) {}
 
   async load(): Promise<PersistedState> {
@@ -20,11 +23,15 @@ export class SnapshotStore {
       const archiveStates = await this.loadArchiveStates(storageDir);
       this.savedArchiveDigestByMonth.clear();
       this.savedArchivedSessionToMonth.clear();
+      this.savedArchiveFileStatByMonth.clear();
       for (const archiveEntry of archiveStates) {
         this.savedArchiveDigestByMonth.set(
           archiveEntry.month,
           computeArchiveDigest(archiveEntry.state.sessions)
         );
+        if (archiveEntry.fileStat) {
+          this.savedArchiveFileStatByMonth.set(archiveEntry.month, archiveEntry.fileStat);
+        }
         for (const sid of Object.keys(archiveEntry.state.sessions)) {
           this.savedArchivedSessionToMonth.set(sid, archiveEntry.month);
         }
@@ -49,115 +56,181 @@ export class SnapshotStore {
   }
 
   async save(state: PersistedState): Promise<void> {
-    if (this.saveLock) {
-      console.warn('[antigravity-token-monitor] Save skipped: already in progress');
+    this.pendingState = state;
+    this.clearRequested = false;
+    if (this.savingPromise) {
+      await this.savingPromise;
       return;
     }
-    this.saveLock = true;
-    try {
-      const storageDir = this.getStorageDirectoryPath();
-      await fs.mkdir(storageDir, { recursive: true });
 
-      const activeSessions: PersistedState['sessions'] = {};
-      const archivedByMonth = new Map<string, PersistedState['sessions']>();
-
-      for (const [sessionId, session] of Object.entries(state.sessions)) {
-        if (session.lifecycle.status === 'archived') {
-          const archiveMonth = resolveArchiveMonth(session);
-          const bucket = archivedByMonth.get(archiveMonth) ?? {};
-          bucket[sessionId] = session;
-          archivedByMonth.set(archiveMonth, bucket);
-          continue;
+    this.savingPromise = (async () => {
+      try {
+        while (this.pendingState && !this.clearRequested) {
+          const nextState = this.pendingState;
+          this.pendingState = null;
+          await this.performSave(nextState);
         }
+      } finally {
+        this.savingPromise = null;
+      }
+    })();
 
-        activeSessions[sessionId] = session;
+    await this.savingPromise;
+  }
+
+  async clearAll(): Promise<void> {
+    this.clearRequested = true;
+    this.pendingState = null;
+    if (this.savingPromise) {
+      await this.savingPromise.catch(() => {});
+    }
+
+    const storageDir = this.getStorageDirectoryPath();
+    await fs.rm(this.getStateFilePath(), { force: true }).catch(() => {});
+    const archiveFiles = await this.listArchiveFilePaths(storageDir).catch(() => []);
+    await Promise.all(
+      archiveFiles.map((filePath) => fs.rm(filePath, { force: true }).catch(() => {}))
+    );
+
+    this.savedArchiveDigestByMonth.clear();
+    this.savedArchivedSessionToMonth.clear();
+    this.savedArchiveFileStatByMonth.clear();
+    this.clearRequested = false;
+  }
+
+  private async performSave(state: PersistedState): Promise<void> {
+    const storageDir = this.getStorageDirectoryPath();
+    await fs.mkdir(storageDir, { recursive: true });
+
+    const activeSessions: PersistedState['sessions'] = {};
+    const archivedByMonth = new Map<string, PersistedState['sessions']>();
+
+    for (const [sessionId, session] of Object.entries(state.sessions)) {
+      if (session.lifecycle.status === 'archived') {
+        const archiveMonth = resolveArchiveMonth(session);
+        const bucket = archivedByMonth.get(archiveMonth) ?? {};
+        bucket[sessionId] = session;
+        archivedByMonth.set(archiveMonth, bucket);
+        continue;
       }
 
-      // Atomic write: use temp file + rename to prevent corruption on crash/disk-full
-      const tmpPath = `${this.getStateFilePath()}.tmp.${Date.now()}`;
-      await fs.writeFile(tmpPath, JSON.stringify({ lastPollAt: state.lastPollAt, sessions: activeSessions }, null, 2), 'utf8');
-      await fs.rename(tmpPath, this.getStateFilePath());
+      activeSessions[sessionId] = session;
+    }
 
-      const reactivatedMonths = new Set<string>();
+    await writeAtomic(
+      this.getStateFilePath(),
+      JSON.stringify({ lastPollAt: state.lastPollAt, sessions: activeSessions }, null, 2)
+    );
+
+    const reactivatedMonths = new Set<string>();
+    const reactivatedSessionIds: string[] = [];
+    for (const activeId of Object.keys(activeSessions)) {
+      const prevMonth = this.savedArchivedSessionToMonth.get(activeId);
+      if (prevMonth) {
+        reactivatedMonths.add(prevMonth);
+        reactivatedSessionIds.push(activeId);
+      }
+    }
+
+    const expectedArchiveFiles = new Set<string>();
+    for (const [archiveMonth, sessions] of archivedByMonth) {
+      const filePath = this.getArchiveFilePath(archiveMonth);
+      expectedArchiveFiles.add(filePath);
+      const digest = computeArchiveDigest(sessions);
+      const currentStat = await readFileStatKey(filePath);
+      const cachedStat = this.savedArchiveFileStatByMonth.get(archiveMonth);
+      if (
+        !reactivatedMonths.has(archiveMonth)
+        && this.savedArchiveDigestByMonth.get(archiveMonth) === digest
+        && currentStat !== null
+        && cachedStat === currentStat
+      ) {
+        continue;
+      }
+
+      // 合并磁盘上已有的归档数据，按最新修改时间保留较新记录
+      const existingShard = await this.loadJsonFile(filePath);
+      const mergedShard = mergeArchiveShardSessions(existingShard?.sessions, sessions);
+
+      // 如果某个会话已经重新激活为 active，则从归档分片中剔除
       for (const activeId of Object.keys(activeSessions)) {
-        const prevMonth = this.savedArchivedSessionToMonth.get(activeId);
-        if (prevMonth) {
-          reactivatedMonths.add(prevMonth);
-          this.savedArchivedSessionToMonth.delete(activeId);
-        }
+        delete mergedShard[activeId];
       }
 
-      const expectedArchiveFiles = new Set<string>();
-      for (const [archiveMonth, sessions] of archivedByMonth) {
-        const filePath = this.getArchiveFilePath(archiveMonth);
-        expectedArchiveFiles.add(filePath);
-        const digest = computeArchiveDigest(sessions);
-        if (!reactivatedMonths.has(archiveMonth) && this.savedArchiveDigestByMonth.get(archiveMonth) === digest) {
-          continue;
-        }
-
-        // 合并磁盘上已有的归档数据，绝不无故覆盖丢失历史会话
-        const existingShard = await this.loadJsonFile(filePath);
-        const mergedShard = { ...existingShard?.sessions, ...sessions };
-
-        // 如果某个会话已经重新激活为 active，则从归档分片中剔除
-        for (const activeId of Object.keys(activeSessions)) {
-          delete mergedShard[activeId];
-        }
-
-        if (Object.keys(mergedShard).length > 0) {
-          await fs.writeFile(filePath, JSON.stringify({ sessions: mergedShard }, null, 2), 'utf8');
-          this.savedArchiveDigestByMonth.set(archiveMonth, computeArchiveDigest(mergedShard));
+      if (Object.keys(mergedShard).length > 0) {
+        const mergedDigest = computeArchiveDigest(mergedShard);
+        if (existingShard?.sessions && computeArchiveDigest(existingShard.sessions) === mergedDigest) {
+          this.savedArchiveDigestByMonth.set(archiveMonth, mergedDigest);
+          if (currentStat) {
+            this.savedArchiveFileStatByMonth.set(archiveMonth, currentStat);
+          }
           for (const sid of Object.keys(mergedShard)) {
             this.savedArchivedSessionToMonth.set(sid, archiveMonth);
           }
-        } else {
-          // 如果分片已完全被重新激活清空，才允许移除
-          await fs.unlink(filePath).catch(() => {});
-          this.savedArchiveDigestByMonth.delete(archiveMonth);
+          continue;
         }
+        await writeAtomic(filePath, JSON.stringify({ sessions: mergedShard }, null, 2));
+        this.savedArchiveDigestByMonth.set(archiveMonth, mergedDigest);
+        const writtenStat = await readFileStatKey(filePath);
+        if (writtenStat) {
+          this.savedArchiveFileStatByMonth.set(archiveMonth, writtenStat);
+        }
+        for (const sid of Object.keys(mergedShard)) {
+          this.savedArchivedSessionToMonth.set(sid, archiveMonth);
+        }
+      } else {
+        // 如果分片已完全被重新激活清空，才允许移除
+        await fs.unlink(filePath).catch(() => {});
+        this.savedArchiveDigestByMonth.delete(archiveMonth);
+        this.savedArchiveFileStatByMonth.delete(archiveMonth);
       }
+    }
 
-      const existingArchiveFiles = await this.listArchiveFilePaths(storageDir);
-      // 只有当现有归档分片中的会话全部已激活（或为空）时，才清理空分片，绝不误删历史月份数据
-      for (const filePath of existingArchiveFiles) {
-        if (!expectedArchiveFiles.has(filePath)) {
-          const archiveMonth = extractArchiveMonthFromPath(filePath);
-          if (archiveMonth && !reactivatedMonths.has(archiveMonth) && this.savedArchiveDigestByMonth.has(archiveMonth)) {
-            continue;
-          }
-          const shard = await this.loadJsonFile(filePath);
-          let hasRemainingArchived = false;
-          if (shard?.sessions) {
-            for (const [sid, sess] of Object.entries(shard.sessions)) {
-              if (!activeSessions[sid] && sess.lifecycle?.status === 'archived') {
-                hasRemainingArchived = true;
-                break;
-              }
-            }
-          }
-          if (!hasRemainingArchived) {
-            await fs.unlink(filePath).catch((err) => console.warn(`[Store] Failed to delete obsolete empty ${filePath}:`, err));
-            if (archiveMonth) {
-              this.savedArchiveDigestByMonth.delete(archiveMonth);
+    for (const activeId of reactivatedSessionIds) {
+      this.savedArchivedSessionToMonth.delete(activeId);
+    }
+
+    const existingArchiveFiles = await this.listArchiveFilePaths(storageDir);
+    // 只有当现有归档分片中的会话全部已激活（或为空）时，才清理空分片，绝不误删历史月份数据
+    for (const filePath of existingArchiveFiles) {
+      if (!expectedArchiveFiles.has(filePath)) {
+        const archiveMonth = extractArchiveMonthFromPath(filePath);
+        if (archiveMonth && !reactivatedMonths.has(archiveMonth) && this.savedArchiveDigestByMonth.has(archiveMonth)) {
+          continue;
+        }
+        const shard = await this.loadJsonFile(filePath);
+        let hasRemainingArchived = false;
+        if (shard?.sessions) {
+          for (const [sid, sess] of Object.entries(shard.sessions)) {
+            if (!activeSessions[sid] && sess.lifecycle?.status === 'archived') {
+              hasRemainingArchived = true;
+              break;
             }
           }
         }
+        if (!hasRemainingArchived) {
+          await fs.unlink(filePath).catch((err) => console.warn(`[Store] Failed to delete obsolete empty ${filePath}:`, err));
+          if (archiveMonth) {
+            this.savedArchiveDigestByMonth.delete(archiveMonth);
+            this.savedArchiveFileStatByMonth.delete(archiveMonth);
+          }
+        }
       }
-    } finally {
-      this.saveLock = false;
     }
   }
 
-  private async loadArchiveStates(storageDir: string): Promise<Array<{ month: string; state: PersistedState }>> {
+  private async loadArchiveStates(storageDir: string): Promise<Array<{ month: string; state: PersistedState; fileStat: string | null }>> {
     const filePaths = await this.listArchiveFilePaths(storageDir);
-    const results: Array<{ month: string; state: PersistedState }> = [];
+    const results: Array<{ month: string; state: PersistedState; fileStat: string | null }> = [];
     for (const filePath of filePaths) {
       try {
-        const state = await this.loadJsonFile(filePath);
+        const [state, fileStat] = await Promise.all([
+          this.loadJsonFile(filePath),
+          readFileStatKey(filePath)
+        ]);
         const month = extractArchiveMonthFromPath(filePath);
         if (state && month) {
-          results.push({ month, state });
+          results.push({ month, state, fileStat });
         }
       } catch (error) {
         console.warn(`[antigravity-token-monitor] Failed to load archive ${filePath}:`, error);
@@ -199,6 +272,66 @@ export class SnapshotStore {
   private getStateFilePath(): string {
     return path.join(this.storageDir, STATE_FILE_NAME);
   }
+}
+
+function isRetryableRenameError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+}
+
+async function writeAtomic(filePath: string, content: string): Promise<void> {
+  const nonce = Math.random().toString(36).slice(2, 8);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${nonce}`;
+  await fs.writeFile(tmpPath, content, 'utf8');
+
+  const retryDelaysMs = [30, 80, 150];
+  try {
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      try {
+        await fs.rename(tmpPath, filePath);
+        return;
+      } catch (error) {
+        if (attempt < retryDelaysMs.length && isRetryableRenameError(error)) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+          continue;
+        }
+        throw error;
+      }
+    }
+  } catch (error) {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+async function readFileStatKey(filePath: string): Promise<string | null> {
+  try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) {
+      return null;
+    }
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return null;
+  }
+}
+
+function getSessionFreshnessMs(session: PersistedSessionState): number {
+  return Math.max(session.latest?.lastModifiedMs ?? 0, session.lifecycle?.lastSeenAt ?? 0);
+}
+
+function mergeArchiveShardSessions(
+  existingSessions: Record<string, PersistedSessionState> | undefined,
+  incomingSessions: Record<string, PersistedSessionState>
+): Record<string, PersistedSessionState> {
+  const merged: Record<string, PersistedSessionState> = { ...(existingSessions ?? {}) };
+  for (const [sessionId, incoming] of Object.entries(incomingSessions)) {
+    const existing = merged[sessionId];
+    if (!existing || getSessionFreshnessMs(incoming) >= getSessionFreshnessMs(existing)) {
+      merged[sessionId] = incoming;
+    }
+  }
+  return merged;
 }
 
 function mergeSessionMaps(sessionMaps: Array<Record<string, PersistedSessionState>>): Record<string, PersistedSessionState> {
