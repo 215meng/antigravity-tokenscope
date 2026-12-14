@@ -10,11 +10,14 @@ type TrajectorySummary = {
   stepCount?: number;
 };
 
+const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+
 export class AntigravityRpcClient {
   private readonly locator: ProcessLocator;
   private connectionInfo: RpcConnectionInfo | null = null;
   private connections: RpcConnectionInfo[] | null = null;
   private readonly sessionConnections = new Map<string, RpcConnectionInfo>();
+  private readonly failedConnectionKeys = new Set<string>();
 
   constructor(
     private readonly config: MonitorConfig,
@@ -23,33 +26,52 @@ export class AntigravityRpcClient {
     this.locator = new ProcessLocator(log);
   }
 
+  private getConnectionKey(connection: RpcConnectionInfo): string {
+    return `${connection.pid}:${connection.port}`;
+  }
+
   async listTrajectories(): Promise<TrajectorySummary[]> {
     const connections = await this.ensureConnections();
+    this.failedConnectionKeys.clear();
     const merged = new Map<string, { summary: TrajectorySummary; connection: RpcConnectionInfo }>();
+    let successCount = 0;
+    let lastError: unknown;
 
     for (const connection of connections) {
-      const response = await this.request('GetAllCascadeTrajectories', {}, connection);
-      const rawSummaries = response.trajectorySummaries;
-      const items: unknown[] = Array.isArray(rawSummaries)
-        ? rawSummaries
-        : rawSummaries && typeof rawSummaries === 'object'
-          ? Object.entries(rawSummaries).map(([key, value]) => ({ ...(value as object), cascadeId: key }))
-          : Array.isArray(response.cascadeTrajectories)
-            ? response.cascadeTrajectories
-            : [];
+      try {
+        const response = await this.request('GetAllCascadeTrajectories', {}, connection);
+        successCount += 1;
+        const rawSummaries = response.trajectorySummaries;
+        const items: unknown[] = Array.isArray(rawSummaries)
+          ? rawSummaries
+          : rawSummaries && typeof rawSummaries === 'object'
+            ? Object.entries(rawSummaries).map(([key, value]) => ({ ...(value as object), cascadeId: key }))
+            : Array.isArray(response.cascadeTrajectories)
+              ? response.cascadeTrajectories
+              : [];
 
-      const summaries = items
-        .map((item) => normalizeSummary(item))
-        .filter((item): item is TrajectorySummary => item !== null);
+        const summaries = items
+          .map((item) => normalizeSummary(item))
+          .filter((item): item is TrajectorySummary => item !== null);
 
-      this.log?.(`AntigravityRpcClient: pid=${connection.pid} port=${connection.port} listTrajectories returned ${summaries.length} item(s).`);
+        this.log?.(`AntigravityRpcClient: pid=${connection.pid} port=${connection.port} listTrajectories returned ${summaries.length} item(s).`);
 
-      for (const summary of summaries) {
-        const existing = merged.get(summary.sessionId);
-        if (!existing || isBetterSummary(summary, existing.summary)) {
-          merged.set(summary.sessionId, { summary, connection });
+        for (const summary of summaries) {
+          const existing = merged.get(summary.sessionId);
+          if (!existing || isBetterSummary(summary, existing.summary)) {
+            merged.set(summary.sessionId, { summary, connection });
+          }
         }
+      } catch (error) {
+        lastError = error;
+        this.failedConnectionKeys.add(this.getConnectionKey(connection));
+        const message = error instanceof Error ? error.message : String(error);
+        this.log?.(`AntigravityRpcClient: pid=${connection.pid} port=${connection.port} listTrajectories failed: ${message}`);
       }
+    }
+
+    if (connections.length > 0 && successCount === 0 && lastError) {
+      throw lastError;
     }
 
     this.sessionConnections.clear();
@@ -58,18 +80,28 @@ export class AntigravityRpcClient {
     }
 
     const summaries = [...merged.values()].map((value) => value.summary);
-    this.log?.(`AntigravityRpcClient: merged trajectory list returned ${summaries.length} unique item(s) across ${connections.length} connection(s).`);
+    this.log?.(`AntigravityRpcClient: merged trajectory list returned ${summaries.length} unique item(s) across ${successCount}/${connections.length} healthy connection(s).`);
     return summaries;
   }
 
   async getTrajectorySteps(sessionId: string): Promise<unknown[]> {
-    for (const connection of await this.getConnectionsForSession(sessionId)) {
+    const candidates = await this.getConnectionsForSession(sessionId);
+    const active = candidates.filter((c) => !this.failedConnectionKeys.has(this.getConnectionKey(c)));
+    const targets = active.length > 0 ? active : candidates;
+    let hadResponse = false;
+    let lastError: unknown;
+
+    for (const connection of targets) {
+      let connectionErrored = false;
       try {
         const result = await this.request('GetCascadeTrajectory', { cascadeId: sessionId }, connection);
+        hadResponse = true;
         if (Array.isArray(result?.trajectory?.steps)) {
           return result.trajectory.steps;
         }
       } catch (error) {
+        lastError = error;
+        connectionErrored = true;
         const message = error instanceof Error ? error.message : String(error);
         this.log?.(`AntigravityRpcClient: getTrajectorySteps failed for ${sessionId} on pid=${connection.pid}: ${message}`);
       }
@@ -80,32 +112,52 @@ export class AntigravityRpcClient {
           startIndex: 0,
           endIndex: 10000
         }, connection);
+        hadResponse = true;
         if (Array.isArray(fallback?.steps)) return fallback.steps;
         if (Array.isArray(fallback?.step)) return fallback.step;
       } catch (error) {
+        lastError = error;
+        if (connectionErrored) {
+          this.failedConnectionKeys.add(this.getConnectionKey(connection));
+        }
         const message = error instanceof Error ? error.message : String(error);
         this.log?.(`AntigravityRpcClient: getTrajectorySteps fallback failed for ${sessionId} on pid=${connection.pid}: ${message}`);
       }
     }
 
-    // Return empty array with explicit warning instead of silent data loss
+    if (!hadResponse && lastError) {
+      throw lastError;
+    }
+
     this.log?.(`AntigravityRpcClient: getTrajectorySteps exhausted all connections for ${sessionId}`);
     return [];
   }
 
   async getTrajectoryMetadata(sessionId: string): Promise<unknown[]> {
-    for (const connection of await this.getConnectionsForSession(sessionId)) {
+    const candidates = await this.getConnectionsForSession(sessionId);
+    const active = candidates.filter((c) => !this.failedConnectionKeys.has(this.getConnectionKey(c)));
+    const targets = active.length > 0 ? active : candidates;
+    let hadResponse = false;
+    let lastError: unknown;
+
+    for (const connection of targets) {
       try {
         const result = await this.request('GetCascadeTrajectoryGeneratorMetadata', { cascadeId: sessionId }, connection);
+        hadResponse = true;
         if (Array.isArray(result.generatorMetadata)) {
           this.log?.(`AntigravityRpcClient: pid=${connection.pid} metadata for ${sessionId} returned ${result.generatorMetadata.length} row(s).`);
           return result.generatorMetadata;
         }
         this.log?.(`AntigravityRpcClient: pid=${connection.pid} metadata for ${sessionId} returned non-array payload.`);
       } catch (error) {
+        lastError = error;
         const message = error instanceof Error ? error.message : String(error);
         this.log?.(`AntigravityRpcClient: pid=${connection.pid} metadata fetch failed for ${sessionId}: ${message}`);
       }
+    }
+
+    if (!hadResponse && lastError) {
+      throw lastError;
     }
 
     return [];
@@ -141,8 +193,25 @@ export class AntigravityRpcClient {
         timeout: this.config.rpcTimeoutMs
       }, (response) => {
         const chunks: Buffer[] = [];
-        response.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        let totalBytes = 0;
+        let overflowed = false;
+        response.on('data', (chunk) => {
+          if (overflowed) {
+            return;
+          }
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_RESPONSE_BYTES) {
+            overflowed = true;
+            request.destroy(new Error(`RPC ${method} response exceeded ${MAX_RESPONSE_BYTES} bytes limit`));
+            return;
+          }
+          chunks.push(buf);
+        });
         response.on('end', () => {
+          if (overflowed) {
+            return;
+          }
           const raw = Buffer.concat(chunks).toString('utf8');
           if (response.statusCode !== 200) {
             reject(new Error(`RPC ${method} failed with status ${response.statusCode}: ${raw}`));
@@ -214,6 +283,7 @@ export class AntigravityRpcClient {
     this.connectionInfo = null;
     this.connections = null;
     this.sessionConnections.clear();
+    this.failedConnectionKeys.clear();
   }
 }
 
@@ -278,12 +348,12 @@ function firstNumber(...values: unknown[]): number | undefined {
 
 function parseTimestamp(...values: unknown[]): number | undefined {
   for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return value;
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return value > 1_000_000_000 && value < 1_000_000_000_000 ? value * 1000 : value;
     }
     if (typeof value === 'string' && value.trim()) {
       const parsed = Date.parse(value);
-      if (Number.isFinite(parsed)) {
+      if (Number.isFinite(parsed) && parsed > 0) {
         return parsed;
       }
     }

@@ -301,5 +301,23 @@ describe('litellmPricing', () => {
     expect(remoteCatalog.resolveModelPricing('orchestrator-carbon')?.input_cost_per_token).toBe(0.0000022);
     expect(remoteCatalog.resolveModelPricing('orchestrator-claude-opus-5-5')?.input_cost_per_token).toBe(0.0000045);
     expect(remoteCatalog.resolveModelPricing('orchestrator-claude-sonnet-5-5')?.input_cost_per_token).toBe(0.0000023);
+    // Remote entry missing cache_read should inherit cache_read from baseline instead of falling back to 100% input cost
+    expect(remoteCatalog.resolveModelPricing('gemini-4-carbon')?.cache_read_input_token_cost).toBe(0.0000001);
+  });
+
+  it('ignores empty remote pricing entries, merges missing cache fields from baseline, and supports Claude 4.6 anthropic aliases & o1-pro', async () => {
+    const remoteCatalog = new LiteLlmPricingCatalog(async () => new Response(JSON.stringify({
+      'gpt-4o': { max_tokens: 128000 }, // empty pricing entry must not shadow baseline
+      'anthropic/claude-opus-4-6': { input_cost_per_token: 0.0000052, output_cost_per_token: 0.000026 }
+    }), { status: 200 }), 'https://example.test/pricing.json');
+
+    await remoteCatalog.getSnapshot();
+
+    expect(remoteCatalog.resolveModelPricing('gpt-4o')?.input_cost_per_token).toBe(0.0000025);
+    const opus46 = remoteCatalog.resolveModelPricing('claude-opus-4-6-thinking');
+    expect(opus46?.input_cost_per_token).toBe(0.0000052);
+    expect(opus46?.cache_read_input_token_cost).toBe(0.0000005);
+    expect(opus46?.cache_creation_input_token_cost).toBe(0.00000625);
+    expect(remoteCatalog.resolveModelPricing('o1-pro')?.input_cost_per_token).toBe(0.00015);
   });
 });

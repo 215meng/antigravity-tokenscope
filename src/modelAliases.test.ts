@@ -76,7 +76,22 @@ describe('modelAliases', () => {
     expect(canonicalizeModelId('gemini-3p7-flash-exp-c')).toBe('gemini-3.8-flash');
     expect(canonicalizeModelId('gemini-pro-default')).toBe('gemini-3.1-pro');
     expect(canonicalizeModelId('claude-opus-4-6-thinking')).toBe('claude-opus-4-6-thinking');
-    expect(canonicalizeModelId('unknown')).toBe('gemini-3.8-flash');
+    expect(canonicalizeModelId('claude-opus-4-5-thinking')).toBe('claude-opus-4-6-thinking');
+    expect(canonicalizeModelId('claude-sonnet-4-5')).toBe('claude-sonnet-4-6-thinking');
+    expect(canonicalizeModelId('unknown')).toBe('unknown');
+    expect(canonicalizeModelId('')).toBe('unknown');
+    expect(formatModelDisplayName('unknown')).toBe('Unknown Model');
+  });
+
+  it('prevents mis-merging distinct pricing tiers (o1-pro, gpt-4o-realtime, gemini-3.1-flash-lite) and resolves M531', () => {
+    expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M531')).toBe('gemini-4-hydrogen');
+    expect(canonicalizeModelId('MODEL_PLACEHOLDER_M531')).toBe('gemini-4-hydrogen');
+    expect(canonicalizeModelId('o1-pro')).toBe('o1-pro');
+    expect(canonicalizeModelId('o1-2024-12-17')).toBe('o1');
+    expect(canonicalizeModelId('gpt-4o-realtime-preview')).toBe('gpt-4o-realtime-preview');
+    expect(canonicalizeModelId('gpt-4o-audio-preview')).toBe('gpt-4o-audio-preview');
+    expect(canonicalizeModelId('gemini-3.1-flash-lite')).toBe('gemini-3.1-flash-lite');
+    expect(canonicalizeModelId('gemini-3-flash')).toBe('gemini-3-flash');
   });
 
   it('formats user-friendly model display names', () => {

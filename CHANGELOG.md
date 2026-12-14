@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-14
+
+### Fixed
+- **Incremental Export Loop & RPC Safety**: Changed `shouldExport()` timestamp check from `!==` to monotonic `>` so local file mtimes slightly newer than RPC summaries no longer trigger infinite full re-exports; stopped empty-usage sessions from unconditionally forcing re-export every poll; guarded against overwriting non-empty `usage.jsonl` when RPC metadata transiently returns empty; isolated multi-connection failures in `listTrajectories()` with per-cycle dead-connection circuit breaking, 64 MiB response size cap, 30s clamped 429 backoff, SQLite `PRAGMA busy_timeout = 1000`, second-to-ms timestamp normalization, and fallback `reasoningTokens` summation.
+- **Model Aliases & LiteLLM Pricing Accuracy**: Added `MODEL_PLACEHOLDER_M531` (`gemini-4-hydrogen`), stopped canonicalizing `unknown`/empty models to `gemini-3.8-flash` (now properly tracked as `unknown` / `unpriced`), prevented distinct pricing tiers (`o1-pro`, `gpt-4o-realtime`/`audio`, `gemini-3.1-flash-lite`) from mis-merging, and unified hyphenated Claude 4.5/4.6 matching; filtered empty remote LiteLLM entries, merged missing remote `cache_read`/`cache_creation` fields with `BASELINE_MODEL_PRICING`, added Claude 4.6 `anthropic/` aliases + cache-write pricing + `o1-pro` baseline, and added a 5s fetch timeout with 5-minute failure backoff.
+- **Parser, Scanner & Summary Hardening**: Added a lightweight metadata-only path for `steps.jsonl` when `usage.jsonl` is authoritative and replaced large text concatenation with a character counter; fixed `walkForTokenSignals` total accumulation, `totalTokens`-only model attribution, and `outputTokens === 0` fallback; allowed `SessionScanner` to scan `conversations/*.db` even when `brain/` is missing, tolerated single unreadable session directories, sorted file/signature inputs to stop hash jitter, and restricted `fs.realpath` to symlinks; deduplicated `activeDays` and guarded `NaN` formatting in `usageSummary.ts`.
+
+### Changed
+- **Faster Diagnostics (`scripts/health-check.mjs`)**: Filtered non-session `brain/tempmediaStorage` directories (eliminating false missing-session drift) and scoped raw `usage.jsonl` scanning to the last 30 days by default (`--full-scan` for full history), speeding up local health checks by ~6x.
+
 ## [1.2.2] - 2026-12-08
 
 ### Fixed

@@ -141,4 +141,18 @@ describe('core/usageSummary', () => {
     expect(allText).toContain('全量累计 Token 用量');
     expect(allText).toContain('18,000 tokens');
   });
+
+  it('deduplicates activeDays for duplicate dates and guards against NaN in formatting', () => {
+    const duplicateBins = [...sampleHeatmap, { ...sampleHeatmap[1] }];
+    const bundle = computePeriodUsage(duplicateBins, now);
+    expect(bundle.month.activeDays).toBe(2);
+
+    const nanState = createMockState();
+    nanState.summary.totalTokens = Number.NaN;
+    nanState.pricing.totalCostUsd = Number.POSITIVE_INFINITY;
+    const text = formatUsageSummaryText(nanState, 'all', now);
+    expect(text).not.toContain('NaN');
+    expect(text).toContain('0 tokens');
+    expect(text).toContain('$0.0000');
+  });
 });

@@ -160,6 +160,49 @@ describe('TrajectoryExporter', () => {
     expect(failedManifest?.failureCount).toBe(1);
     expect(failedManifest?.lastError).toBe('session-1 failed second');
   });
+
+  it('does not loop re-exporting when local mtime exceeds summary.lastModifiedMs or when empty-usage session is unchanged, and never overwrites non-empty usage.jsonl with empty metadata', async () => {
+    const sessionRoot = await mkdtemp(path.join(tmpdir(), 'antigravity-exporter-loop-'));
+    const artifactStore = new RpcArtifactStore(sessionRoot);
+    const logs: string[] = [];
+
+    vi.spyOn(AntigravityRpcClient.prototype, 'flush').mockResolvedValue();
+    vi.spyOn(AntigravityRpcClient.prototype, 'listTrajectories').mockResolvedValue([
+      { sessionId: 'session-normal', lastModifiedMs: 1000, stepCount: 2 },
+      { sessionId: 'session-empty', lastModifiedMs: 1000, stepCount: 1 }
+    ]);
+    const stepsSpy = vi.spyOn(AntigravityRpcClient.prototype, 'getTrajectorySteps').mockResolvedValue([
+      { type: 'USER_INPUT' }
+    ]);
+    const metadataSpy = vi.spyOn(AntigravityRpcClient.prototype, 'getTrajectoryMetadata')
+      .mockImplementation(async (sessionId: string) => (
+        sessionId === 'session-normal'
+          ? [{ chatModel: { model: 'gemini-4-hydrogen', usage: { inputTokens: 100, outputTokens: 20 } } }]
+          : []
+      ));
+
+    // Candidate local mtime (1500) is slightly newer than RPC summary (1000)
+    const candidates = [
+      buildCandidate(sessionRoot, 'session-normal', 1500),
+      buildCandidate(sessionRoot, 'session-empty', 1500)
+    ];
+
+    const first = await exporterFor(sessionRoot, artifactStore, logs).exportChangedSessions(candidates);
+    expect(first.exportedCount).toBe(2);
+
+    // Second run with identical timestamps must short-circuit (0 re-exports)
+    const second = await exporterFor(sessionRoot, artifactStore, logs).exportChangedSessions(candidates);
+    expect(second.exportedCount).toBe(0);
+    expect(stepsSpy).toHaveBeenCalledTimes(2);
+
+    // Force re-export where metadata transiently returns empty -> must preserve existing usage.jsonl
+    metadataSpy.mockResolvedValue([]);
+    const third = await exporterFor(sessionRoot, artifactStore, logs).exportChangedSessions([
+      buildCandidate(sessionRoot, 'session-normal', 5000)
+    ], { force: true });
+    expect(third.exportedCount).toBe(0);
+    expect(await artifactStore.hasNonEmptyUsage('session-normal')).toBe(true);
+  });
 });
 
 function exporterFor(sessionRoot: string, artifactStore: RpcArtifactStore, logs: string[]): TrajectoryExporter {

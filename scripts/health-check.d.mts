@@ -1,6 +1,7 @@
 export interface HealthCheckOptions {
   sessionRoot?: string;
   dataDir?: string | null;
+  fullScan?: boolean;
 }
 
 export interface HealthCheckReport {

@@ -13,7 +13,7 @@ type CanonicalUsageEntry = ExtractedCanonicalUsage & {
 type StructuredSignalResult = {
   breakdown: TokenBreakdown;
   hits: number;
-  text: string;
+  charCount: number;
   messageCount: number;
   modelTotals: Record<string, number>;
   modelBreakdowns: Record<string, ModelTokenBreakdown>;
@@ -32,7 +32,7 @@ export class AntigravitySessionParser {
     const stepTimestampByIndex = new Map<number, number>();
     let messageCount = 0;
     let evidenceCount = 0;
-    let estimatedText = '';
+    let estimatedCharCount = 0;
     let hasAuthoritativeUsageFile = false;
     const orderedPaths = [...candidate.tokenFilePaths].sort((a, b) => {
       const aUsage = path.basename(a).toLowerCase() === 'usage.jsonl' ? 0 : 1;
@@ -50,10 +50,20 @@ export class AntigravitySessionParser {
       const ext = path.extname(filePath).toLowerCase();
       const baseName = path.basename(filePath).toLowerCase();
       if (ext === '.json' || ext === '.jsonl') {
+        // 若已有 usage.jsonl 结构化用量，steps.jsonl 走轻量路径仅提取消息数与单步时间戳，跳过递归信号扫描与文本拼接
+        if (baseName === 'steps.jsonl' && hasAuthoritativeUsageFile) {
+          const light = extractStepsMetadataOnly(content);
+          messageCount += light.messageCount;
+          for (const [stepIdx, ts] of light.stepTimestampByIndex.entries()) {
+            stepTimestampByIndex.set(stepIdx, ts);
+          }
+          continue;
+        }
+
         const {
           breakdown,
           hits,
-          text,
+          charCount,
           messageCount: parsedMessageCount,
           modelTotals: parsedModelTotals,
           modelBreakdowns: parsedModelBreakdowns,
@@ -64,10 +74,6 @@ export class AntigravitySessionParser {
         for (const [stepIdx, ts] of parsedStepTimestamps.entries()) {
           stepTimestampByIndex.set(stepIdx, ts);
         }
-        // 若已有 usage.jsonl 结构化用量，steps.jsonl 仅贡献消息数与单步时间戳，严禁重复叠加其中嵌入的 usage
-        if (baseName === 'steps.jsonl' && hasAuthoritativeUsageFile) {
-          continue;
-        }
         if (baseName === 'usage.jsonl' && hits > 0) {
           hasAuthoritativeUsageFile = true;
         }
@@ -76,9 +82,12 @@ export class AntigravitySessionParser {
         mergeModelBreakdowns(modelBreakdowns, parsedModelBreakdowns);
         usageEntries.push(...parsedUsageEntries);
         evidenceCount += hits;
-        estimatedText += text;
+        estimatedCharCount += charCount;
       } else {
-        estimatedText += `\n${content}`;
+        const trimmedLen = content.trim().length;
+        if (trimmedLen > 0) {
+          estimatedCharCount += trimmedLen;
+        }
       }
     }
 
@@ -86,7 +95,7 @@ export class AntigravitySessionParser {
     const dailyBreakdowns = buildDailyBreakdownsFromEntries(usageEntries, stepTimestampByIndex, candidate.lastModifiedMs);
     return evidenceCount > 0
       ? finalizeReported(candidate, label, reported, modelTotals, modelBreakdowns, evidenceCount, messageCount, dailyBreakdowns)
-      : finalizeEstimated(candidate, label, estimatedText, messageCount);
+      : finalizeEstimated(candidate, label, estimatedCharCount, messageCount);
   }
 
   private async resolveLabel(candidate: SessionParsePlan): Promise<string> {
@@ -129,11 +138,32 @@ export class AntigravitySessionParser {
   }
 }
 
+function extractStepsMetadataOnly(content: string): {
+  messageCount: number;
+  stepTimestampByIndex: Map<number, number>;
+} {
+  let messageCount = 0;
+  const stepTimestampByIndex = new Map<number, number>();
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      messageCount += countStepRows(parsed);
+      collectStepTimestamp(parsed, stepTimestampByIndex);
+    } catch {
+    }
+  }
+  return { messageCount, stepTimestampByIndex };
+}
+
 function extractStructuredSignals(content: string, ext: string): StructuredSignalResult {
   const breakdown = emptyBreakdown();
   let hits = 0;
   let messageCount = 0;
-  let extractedText = '';
+  let charCount = 0;
   const modelTotals: Record<string, number> = {};
   const modelBreakdowns: Record<string, ModelTokenBreakdown> = {};
   const usageEntries: CanonicalUsageEntry[] = [];
@@ -148,7 +178,7 @@ function extractStructuredSignals(content: string, ext: string): StructuredSigna
         continue;
       }
 
-      extractedText += `\n${trimmed}`;
+      charCount += trimmed.length;
       try {
         const parsed = JSON.parse(trimmed) as any;
         messageCount += countStepRows(parsed);
@@ -184,15 +214,15 @@ function extractStructuredSignals(content: string, ext: string): StructuredSigna
       }
     }
 
-    return { breakdown, hits, text: extractedText, messageCount, modelTotals, modelBreakdowns, usageEntries, stepTimestampByIndex };
+    return { breakdown, hits, charCount, messageCount, modelTotals, modelBreakdowns, usageEntries, stepTimestampByIndex };
   }
 
   const trimmed = content.trim();
   if (!trimmed) {
-    return { breakdown, hits, text: extractedText, messageCount, modelTotals, modelBreakdowns, usageEntries, stepTimestampByIndex };
+    return { breakdown, hits, charCount, messageCount, modelTotals, modelBreakdowns, usageEntries, stepTimestampByIndex };
   }
 
-  extractedText += `\n${trimmed}`;
+  charCount += trimmed.length;
   try {
     const parsed = JSON.parse(content) as unknown;
     messageCount = countMessages(parsed);
@@ -204,7 +234,7 @@ function extractStructuredSignals(content: string, ext: string): StructuredSigna
   } catch {
   }
 
-  return { breakdown, hits, text: extractedText, messageCount, modelTotals, modelBreakdowns, usageEntries, stepTimestampByIndex };
+  return { breakdown, hits, charCount, messageCount, modelTotals, modelBreakdowns, usageEntries, stepTimestampByIndex };
 }
 
 type SignalResult = {
@@ -288,12 +318,11 @@ function walkForTokenSignals(value: unknown): SignalResult {
       visit(rawValue, currentModel);
     }
 
-    if (recordTotalValue !== undefined && recordTotalValue > recordCategorizedSum) {
-      breakdown.totalTokens += recordTotalValue - recordCategorizedSum;
-      mergeModelCategory(modelBreakdowns, model, { totalTokens: recordTotalValue });
-    }
     if (recordCategorizedSum > 0 || recordTotalValue !== undefined) {
-      modelTotals[model] = (modelTotals[model] ?? 0) + Math.max(recordCategorizedSum, recordTotalValue ?? 0);
+      const recordEffectiveTotal = Math.max(recordCategorizedSum, recordTotalValue ?? 0);
+      breakdown.totalTokens += recordEffectiveTotal;
+      mergeModelCategory(modelBreakdowns, model, { totalTokens: recordEffectiveTotal });
+      modelTotals[model] = (modelTotals[model] ?? 0) + recordEffectiveTotal;
     }
   };
 
@@ -388,10 +417,7 @@ export function extractCanonicalUsageFields(
   const cacheReadTokens = toFiniteNumber(usageRecord?.cacheReadTokens) ?? toFiniteNumber(record.cacheReadTokens) ?? 0;
   const cacheWriteTokens = toFiniteNumber(usageRecord?.cacheWriteTokens) ?? toFiniteNumber(record.cacheWriteTokens) ?? 0;
 
-  const rawTotalOutput = preferObservedNumber(
-    toFiniteNumber(usageRecord?.outputTokens),
-    toFiniteNumber(record.outputTokens)
-  );
+  const rawTotalOutput = toFiniteNumber(usageRecord?.outputTokens) ?? toFiniteNumber(record.outputTokens) ?? 0;
   const rawResponseOutput = toFiniteNumber(usageRecord?.responseOutputTokens);
   const usageThinking = toFiniteNumber(usageRecord?.thinkingOutputTokens) ?? toFiniteNumber(usageRecord?.reasoningTokens);
   const reasoningTokens = usageThinking ?? toFiniteNumber(record.reasoningTokens) ?? 0;
@@ -429,9 +455,10 @@ export function extractCanonicalUsageFields(
 function toCanonicalSignalResult(extracted: ExtractedCanonicalUsage): SignalResult {
   const { model, breakdown } = extracted;
   const categorizedTotal = breakdown.inputTokens + breakdown.outputTokens + breakdown.cacheReadTokens + breakdown.cacheWriteTokens + breakdown.reasoningTokens;
-  const modelTotals = categorizedTotal > 0 ? { [model]: categorizedTotal } : {};
-  const modelBreakdowns = categorizedTotal > 0 ? { [model]: breakdown } : {};
-  const hits = categorizedTotal > 0 || breakdown.totalTokens > 0 ? 1 : 0;
+  const effectiveTotal = breakdown.totalTokens > 0 ? breakdown.totalTokens : categorizedTotal;
+  const modelTotals = effectiveTotal > 0 ? { [model]: effectiveTotal } : {};
+  const modelBreakdowns = effectiveTotal > 0 ? { [model]: breakdown } : {};
+  const hits = effectiveTotal > 0 ? 1 : 0;
 
   return { breakdown, hits, modelTotals, modelBreakdowns };
 }
@@ -489,7 +516,7 @@ function collectStepTimestamp(value: unknown, stepTimestampByIndex: Map<number, 
 
 function parseOptionalTimestamp(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value > 1_000_000_000) {
-    return value;
+    return value < 1_000_000_000_000 ? value * 1000 : value;
   }
   if (typeof value === 'string' && value.trim()) {
     const parsed = Date.parse(value);
@@ -546,8 +573,8 @@ function buildDailyBreakdownsFromEntries(
   return Object.keys(daily).length > 0 ? daily : undefined;
 }
 
-function finalizeEstimated(candidate: SessionParsePlan, label: string, text: string, messageCount: number): SessionTotals {
-  const estimatedTotal = estimateTokens(text);
+function finalizeEstimated(candidate: SessionParsePlan, label: string, charCount: number, messageCount: number): SessionTotals {
+  const estimatedTotal = estimateTokensFromCharCount(charCount);
   return {
     sessionId: candidate.sessionId,
     label,
@@ -568,13 +595,12 @@ function finalizeEstimated(candidate: SessionParsePlan, label: string, text: str
   };
 }
 
-function estimateTokens(text: string): number {
-  const normalized = text.trim();
-  if (!normalized) {
+function estimateTokensFromCharCount(charCount: number): number {
+  if (!Number.isFinite(charCount) || charCount <= 0) {
     return 0;
   }
 
-  return Math.max(1, Math.round(normalized.length / 4));
+  return Math.max(1, Math.round(charCount / 4));
 }
 
 function emptyBreakdown(): TokenBreakdown {

@@ -14,6 +14,7 @@ const PLACEHOLDER_MODEL_MAP: Record<string, string> = {
   'MODEL_PLACEHOLDER_M527': 'gemini-4-hydrogen',
   'MODEL_PLACEHOLDER_M528': 'gemini-4-hydrogen',
   'MODEL_PLACEHOLDER_M530': 'gemini-4-hydrogen',
+  'MODEL_PLACEHOLDER_M531': 'gemini-4-hydrogen',
   'MODEL_PLACEHOLDER_M532': 'gemini-4-neon',
   'MODEL_PLACEHOLDER_M533': 'gemini-4-neon',
   'MODEL_PLACEHOLDER_M537': 'orchestrator-neon',
@@ -50,7 +51,7 @@ const PLACEHOLDER_MODEL_MAP: Record<string, string> = {
   'MODEL_PLACEHOLDER_M7': 'gemini-3-pro-low',
   'MODEL_GEMINI_3_PRO': 'gemini-3-pro',
   'MODEL_GEMINI_3_PRO_HIGH': 'gemini-3-pro-high',
-  'MODEL_GEMINI_3_PRO_LOW': 'gemini-3.1-pro-low',
+  'MODEL_GEMINI_3_PRO_LOW': 'gemini-3-pro-low',
 
   // Gemini 3 Pro Image
   'MODEL_PLACEHOLDER_M9': 'gemini-3-pro-image',
@@ -144,7 +145,7 @@ export function resolveModelPlaceholder(value: string): string | undefined {
  */
 export function canonicalizeModelId(rawModel?: string): string {
   if (!rawModel || typeof rawModel !== 'string' || !rawModel.trim()) {
-    return 'gemini-3.8-flash'; // 默认回退为当前主线默认模型
+    return 'unknown';
   }
 
   const trimmed = rawModel.trim();
@@ -170,7 +171,7 @@ export function canonicalizeModelId(rawModel?: string): string {
     return 'gemini-4-argon';
   }
 
-  if (/gemini.*4.*hydrogen|\bhydrogen\b|m525|m526|m527|m528|m530/i.test(normalized)) {
+  if (/gemini.*4.*hydrogen|\bhydrogen\b|m525|m526|m527|m528|m530|m531/i.test(normalized)) {
     return 'gemini-4-hydrogen';
   }
 
@@ -213,8 +214,8 @@ export function canonicalizeModelId(rawModel?: string): string {
     return 'gemini-3.1-pro';
   }
 
-  // Gemini 3 Flash / 3.0 Flash
-  if (/gemini.*(3\.0|3_0|3).*flash/i.test(normalized)) {
+  // Gemini 3 Flash / 3.0 Flash (exclude 3.1-flash-lite and other minor versions)
+  if (/gemini[\s._-]*(?:3(?:\.0|_0|-0)?)(?:[\s._-]|$)flash(?!.*lite)/i.test(normalized)) {
     return 'gemini-3-flash';
   }
 
@@ -228,13 +229,13 @@ export function canonicalizeModelId(rawModel?: string): string {
     return 'gemini-2.5-pro';
   }
 
-  // Claude Opus 4.6 (Thinking)
-  if (/claude.*opus.*(4\.6|4_6|4\.5|4_5)/i.test(normalized)) {
+  // Claude Opus 4.6 / 4.5 (Thinking)
+  if (/claude.*opus.*(4\.6|4_6|4-6|4\.5|4_5|4-5)/i.test(normalized)) {
     return 'claude-opus-4-6-thinking';
   }
 
-  // Claude Sonnet 4.6 (Thinking)
-  if (/claude.*sonnet.*(4\.6|4_6|4\.5|4_5)/i.test(normalized)) {
+  // Claude Sonnet 4.6 / 4.5 (Thinking)
+  if (/claude.*sonnet.*(4\.6|4_6|4-6|4\.5|4_5|4-5)/i.test(normalized)) {
     return 'claude-sonnet-4-6-thinking';
   }
 
@@ -249,18 +250,19 @@ export function canonicalizeModelId(rawModel?: string): string {
   }
 
   // OpenAI
-  if (/gpt.*4o.*mini/i.test(normalized)) return 'gpt-4o-mini';
-  if (/gpt.*4o/i.test(normalized)) return 'gpt-4o';
-  if (/o3.*mini/i.test(normalized)) return 'o3-mini';
-  if (/o1.*mini/i.test(normalized)) return 'o1-mini';
-  if (/^o1/i.test(normalized)) return 'o1';
+  if (/gpt[\s._-]*4o[\s._-]*mini/i.test(normalized)) return 'gpt-4o-mini';
+  if (/gpt[\s._-]*4o(?![\s._-]*(?:realtime|audio|search))/i.test(normalized)) return 'gpt-4o';
+  if (/o3[\s._-]*mini/i.test(normalized)) return 'o3-mini';
+  if (/^o1[\s._-]*pro/i.test(normalized)) return 'o1-pro';
+  if (/^o1[\s._-]*mini/i.test(normalized)) return 'o1-mini';
+  if (/^o1(?:-\d{4}-\d{2}-\d{2})?$/i.test(normalized)) return 'o1';
 
   // DeepSeek
   if (/deepseek.*reasoner|deepseek.*r1/i.test(normalized)) return 'deepseek-reasoner';
   if (/deepseek.*chat|deepseek.*v3/i.test(normalized)) return 'deepseek-chat';
 
   if (normalized === 'unknown' || !normalized) {
-    return 'gemini-3.8-flash';
+    return 'unknown';
   }
 
   return normalized;
@@ -311,8 +313,10 @@ export function formatModelDisplayName(model?: string): string {
     'o3-mini': 'o3-mini',
     'o1': 'o1',
     'o1-mini': 'o1-mini',
+    'o1-pro': 'o1-pro',
     'deepseek-chat': 'DeepSeek-V3',
     'deepseek-reasoner': 'DeepSeek-R1',
+    'unknown': 'Unknown Model',
   };
 
   if (DISPLAY_MAP[canonical]) {
@@ -350,11 +354,11 @@ function canonicalizeOrchestratorModel(normalized: string): string {
     return 'orchestrator-claude-sonnet-5-5';
   }
 
-  if (/claude.*opus.*(4\.6|4_6|4\.5|4_5)/i.test(normalized)) {
+  if (/claude.*opus.*(4\.6|4_6|4-6|4\.5|4_5|4-5)/i.test(normalized)) {
     return 'orchestrator-claude-opus-4-6-thinking';
   }
 
-  if (/claude.*sonnet.*(4\.6|4_6|4\.5|4_5)/i.test(normalized)) {
+  if (/claude.*sonnet.*(4\.6|4_6|4-6|4\.5|4_5|4-5)/i.test(normalized)) {
     return 'orchestrator-claude-sonnet-4-6-thinking';
   }
 

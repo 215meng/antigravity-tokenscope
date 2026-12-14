@@ -178,4 +178,76 @@ describe('AntigravitySessionParser', () => {
     expect(result.dailyBreakdowns?.['2026-11-17']).toBeUndefined();
   });
 
+  it('handles totalTokens-only usage records, preserves zero usage.outputTokens, converts second-level timestamps, and keeps walkForTokenSignals totals consistent', async () => {
+    const sessionDir = await mkdtemp(path.join(tmpdir(), 'antigravity-parser-edge-'));
+    const usagePath = path.join(sessionDir, 'usage.jsonl');
+    const jsonPath = path.join(sessionDir, 'trace.json');
+    await mkdir(sessionDir, { recursive: true });
+
+    await writeFile(
+      usagePath,
+      `${JSON.stringify({
+        recordType: 'usage',
+        model: 'gemini-4-hydrogen',
+        timestamp: 1763280000, // 10-digit seconds (2025-11-16T08:00:00Z)
+        outputTokens: 999, // dirty top-level value should NOT override authoritative 0
+        raw: {
+          chatModel: {
+            usage: {
+              inputTokens: '100',
+              outputTokens: '0',
+              totalTokens: '100',
+              responseId: 'resp-zero-out'
+            }
+          }
+        }
+      })}\n${JSON.stringify({
+        recordType: 'usage',
+        model: 'gemini-4-neon',
+        timestamp: 1763280000,
+        totalTokens: 350,
+        raw: { chatModel: { usage: { totalTokens: '350', responseId: 'resp-total-only' } } }
+      })}\n`,
+      'utf8'
+    );
+
+    const usagePlan: SessionParsePlan = {
+      sessionId: 'session-edge-usage',
+      sessionDir,
+      labelHint: 'Edge usage',
+      lastModifiedMs: Date.parse('2026-11-17T08:00:00Z'),
+      tokenFilePaths: [usagePath],
+      analysisSignature: 'sig-edge-usage',
+      source: 'rpc-artifact'
+    };
+
+    const usageRes = await new AntigravitySessionParser(1024 * 1024).parse(usagePlan);
+    expect(usageRes.outputTokens).toBe(0);
+    expect(usageRes.totalTokens).toBe(450);
+    expect(usageRes.modelTotals?.['gemini-4-neon']).toBe(350);
+    expect(usageRes.dailyBreakdowns?.['2025-11-16']?.totalTokens).toBe(450);
+
+    // JSON trace with mixed categorized + larger totalTokens
+    await writeFile(
+      jsonPath,
+      JSON.stringify([
+        { model: 'gemini-4-hydrogen', inputTokens: 100, outputTokens: 200 },
+        { model: 'gemini-4-hydrogen', inputTokens: 100, totalTokens: 500 }
+      ]),
+      'utf8'
+    );
+    const jsonPlan: SessionParsePlan = {
+      sessionId: 'session-edge-json',
+      sessionDir,
+      labelHint: 'Edge json',
+      lastModifiedMs: Date.parse('2026-11-17T08:00:00Z'),
+      tokenFilePaths: [jsonPath],
+      analysisSignature: 'sig-edge-json',
+      source: 'filesystem'
+    };
+    const jsonRes = await new AntigravitySessionParser(1024 * 1024).parse(jsonPlan);
+    expect(jsonRes.totalTokens).toBe(800);
+    expect(jsonRes.modelTotals?.['gemini-4-hydrogen']).toBe(800);
+  });
+
 });

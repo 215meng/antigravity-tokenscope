@@ -42,6 +42,9 @@ export function readSqliteTrajectoryPayload(
   let db: any;
   try {
     db = new DatabaseSyncCtor(dbPath, { open: true, readOnly: true });
+    if (typeof db.exec === 'function') {
+      db.exec('PRAGMA busy_timeout = 1000');
+    }
     const { steps, stepTimestampByIndex } = readStepsTable(db);
     const metadata = readGeneratorMetadataTable(db, stepTimestampByIndex);
 

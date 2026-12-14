@@ -66,7 +66,7 @@ export class TrajectoryExporter {
         const hasUsage = await this.artifactStore.hasNonEmptyUsage(candidate.sessionId);
         const force = options?.force === true;
         const selectiveForce = options?.selectiveForce === true;
-        const shouldForceThisSession = force || !hasUsage || (
+        const shouldForceThisSession = force || (
           selectiveForce && (
             summaryById.has(candidate.sessionId)
             || !previous?.artifactHash
@@ -121,6 +121,12 @@ export class TrajectoryExporter {
             if (previous && hasUsage) {
               manifests.set(candidate.sessionId, previous);
             }
+            continue;
+          }
+
+          if (previous && hasUsage && payload.metadata.length === 0) {
+            this.log?.(`TrajectoryExporter: session=${candidate.sessionId} returned empty metadata while existing usage.jsonl is non-empty; preserving cached artifacts.`);
+            manifests.set(candidate.sessionId, previous);
             continue;
           }
 
@@ -182,8 +188,12 @@ export class TrajectoryExporter {
         const message = toErrorMessage(error);
         const retryAfterMs = extractRetryAfterMs(error);
         if (retryAfterMs > 0) {
-          this.log?.(`TrajectoryExporter: Rate limited, waiting ${retryAfterMs}ms before retry.`);
-          await sleep(retryAfterMs);
+          if (attempt >= MAX_RPC_ATTEMPTS) {
+            throw error;
+          }
+          const clampedDelay = Math.min(retryAfterMs, 30_000);
+          this.log?.(`TrajectoryExporter: Rate limited, waiting ${clampedDelay}ms before retry.`);
+          await sleep(clampedDelay);
           continue;
         }
         this.log?.(`TrajectoryExporter: RPC summary fetch failed on attempt ${attempt}/${MAX_RPC_ATTEMPTS}: ${message}`);
@@ -248,7 +258,10 @@ function shouldExport(
     return true;
   }
 
-  if (summary.lastModifiedMs !== undefined && previous.serverLastModifiedMs !== summary.lastModifiedMs) {
+  if (
+    summary.lastModifiedMs !== undefined
+    && (previous.serverLastModifiedMs === undefined || summary.lastModifiedMs > previous.serverLastModifiedMs)
+  ) {
     return true;
   }
 
@@ -457,12 +470,12 @@ function extractTimestamp(input: unknown): number | undefined {
     metadata?.createdAt,
     metadata?.timestamp
   ]) {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return value;
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return value > 1_000_000_000 && value < 1_000_000_000_000 ? value * 1000 : value;
     }
     if (typeof value === 'string' && value.trim()) {
       const parsed = Date.parse(value);
-      if (Number.isFinite(parsed)) {
+      if (Number.isFinite(parsed) && parsed > 0) {
         return parsed;
       }
     }
@@ -543,7 +556,7 @@ function extractUsage(input: unknown) {
   };
 
   visit(input);
-  result.totalTokens = result.inputTokens + result.outputTokens + result.cacheReadTokens + result.cacheWriteTokens;
+  result.totalTokens = result.inputTokens + result.outputTokens + result.reasoningTokens + result.cacheReadTokens + result.cacheWriteTokens;
   return result;
 }
 

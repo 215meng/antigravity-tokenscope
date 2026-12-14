@@ -15,22 +15,28 @@ export class SessionScanner {
     const conversationsDir = path.join(sessionRoot, 'conversations');
     const resolvedSessionRoot = await safeRealpath(sessionRoot) ?? path.resolve(sessionRoot);
 
-    const dirEntries = await safeReadDir(brainDir);
-    if (!dirEntries.ok) {
+    const [dirEntries, convEntries] = await Promise.all([
+      safeReadDir(brainDir),
+      safeReadDir(conversationsDir)
+    ]);
+
+    const brainMissingOnly = !dirEntries.ok && dirEntries.code === 'ENOENT';
+    if (!dirEntries.ok && (!brainMissingOnly || !convEntries.ok)) {
       return { sessions: [], complete: false, error: dirEntries.error ?? `Failed to read ${brainDir}` };
     }
 
     const candidateIds = new Set<string>();
     const brainDirIds = new Set<string>();
-    for (const entry of dirEntries.entries) {
-      if (!entry.isDirectory() || EXCLUDED_BRAIN_DIRS.has(entry.name.toLowerCase())) {
-        continue;
+    if (dirEntries.ok) {
+      for (const entry of dirEntries.entries) {
+        if (!entry.isDirectory() || EXCLUDED_BRAIN_DIRS.has(entry.name.toLowerCase())) {
+          continue;
+        }
+        candidateIds.add(entry.name);
+        brainDirIds.add(entry.name);
       }
-      candidateIds.add(entry.name);
-      brainDirIds.add(entry.name);
     }
 
-    const convEntries = await safeReadDir(conversationsDir);
     if (convEntries.ok) {
       for (const entry of convEntries.entries) {
         if (!entry.isFile()) {
@@ -47,39 +53,45 @@ export class SessionScanner {
 
     for (const sessionId of candidateIds) {
       const sessionDir = path.join(brainDir, sessionId);
-      let filePaths: string[] = [];
+      const fileStatMap = new Map<string, Stats>();
+      const filePaths: string[] = [];
+
       if (brainDirIds.has(sessionId)) {
         const collected = await collectFiles(sessionDir, resolvedSessionRoot);
         if (!collected.ok) {
-          return { sessions: [], complete: false, error: collected.error ?? `Failed to read ${sessionDir}` };
+          console.warn(`[Scanner] Skipping unreadable sessionDir ${sessionDir}: ${collected.error ?? 'unknown error'}`);
+        } else {
+          filePaths.push(...collected.files);
         }
-        // Only include files with parseable text extensions
-        filePaths = collected.files.filter((f) => TEXT_EXTENSIONS.has(path.extname(f).toLowerCase()));
       }
 
       const pbPath = path.join(conversationsDir, `${sessionId}.pb`);
-      const pbStat = await safeStat(pbPath);
+      const dbPath = path.join(conversationsDir, `${sessionId}.db`);
+      const walPath = path.join(conversationsDir, `${sessionId}.db-wal`);
+      const [pbStat, dbStat, walStat] = await Promise.all([
+        safeStat(pbPath),
+        safeStat(dbPath),
+        safeStat(walPath)
+      ]);
       if (pbStat) {
         filePaths.push(pbPath);
+        fileStatMap.set(pbPath, pbStat);
       }
-
-      const dbPath = path.join(conversationsDir, `${sessionId}.db`);
-      const dbStat = await safeStat(dbPath);
       if (dbStat) {
         filePaths.push(dbPath);
+        fileStatMap.set(dbPath, dbStat);
       }
-
-      const walPath = path.join(conversationsDir, `${sessionId}.db-wal`);
-      const walStat = await safeStat(walPath);
 
       if (filePaths.length === 0) {
         continue;
       }
 
+      filePaths.sort();
+
       let lastModifiedMs = 0;
       const signatureParts: string[] = [];
       for (const filePath of filePaths) {
-        const stat = await safeStat(filePath);
+        const stat = fileStatMap.get(filePath) ?? await safeStat(filePath);
         if (!stat) {
           continue;
         }
@@ -100,11 +112,12 @@ export class SessionScanner {
         continue;
       }
 
+      signatureParts.sort();
       sessions.push({
         sessionId,
         sessionDir,
         pbPath: pbStat ? pbPath : undefined,
-        filePaths: filePaths.sort(),
+        filePaths,
         labelHint: sessionId,
         lastModifiedMs,
         signature: createHash('sha1').update(signatureParts.join('|')).digest('hex')
@@ -133,7 +146,31 @@ async function collectFiles(dirPath: string, resolvedSessionRoot: string): Promi
       if (entry.name.toLowerCase() === 'chunks' && path.basename(dirPath).toLowerCase() === 'logs') {
         continue;
       }
-      // Security: validate symlink doesn't escape sessionRoot
+      if (entry.isSymbolicLink()) {
+        try {
+          const realPath = await fs.realpath(fullPath);
+          if (!isPathWithinRoot(realPath, resolvedSessionRoot)) {
+            console.warn(`[Scanner] Symlink escapes sessionRoot: ${fullPath} -> ${realPath}`);
+            continue;
+          }
+        } catch {}
+      }
+
+      const nested = await collectFiles(fullPath, resolvedSessionRoot);
+      if (!nested.ok) {
+        console.warn(`[Scanner] Skipping unreadable nested dir ${fullPath}: ${nested.error ?? 'unknown error'}`);
+        continue;
+      }
+
+      files.push(...nested.files);
+      continue;
+    }
+
+    if (!TEXT_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+      continue;
+    }
+
+    if (entry.isSymbolicLink()) {
       try {
         const realPath = await fs.realpath(fullPath);
         if (!isPathWithinRoot(realPath, resolvedSessionRoot)) {
@@ -141,24 +178,7 @@ async function collectFiles(dirPath: string, resolvedSessionRoot: string): Promi
           continue;
         }
       } catch {}
-
-      const nested = await collectFiles(fullPath, resolvedSessionRoot);
-      if (!nested.ok) {
-        return nested;
-      }
-
-      files.push(...nested.files);
-      continue;
     }
-
-    // Security: validate symlink doesn't escape sessionRoot for files too
-    try {
-      const realPath = await fs.realpath(fullPath);
-      if (!isPathWithinRoot(realPath, resolvedSessionRoot)) {
-        console.warn(`[Scanner] Symlink escapes sessionRoot: ${fullPath} -> ${realPath}`);
-        continue;
-      }
-    } catch {}
 
     files.push(fullPath);
   }
@@ -181,11 +201,12 @@ async function safeRealpath(targetPath: string): Promise<string | undefined> {
   }
 }
 
-async function safeReadDir(dirPath: string): Promise<{ ok: true; entries: Dirent[] } | { ok: false; error?: string }> {
+async function safeReadDir(dirPath: string): Promise<{ ok: true; entries: Dirent[] } | { ok: false; error?: string; code?: string }> {
   try {
     return { ok: true, entries: await fs.readdir(dirPath, { withFileTypes: true }) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : undefined };
+    const err = error as NodeJS.ErrnoException;
+    return { ok: false, error: err instanceof Error ? err.message : undefined, code: err?.code };
   }
 }
 

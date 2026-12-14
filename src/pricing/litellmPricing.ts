@@ -2,6 +2,8 @@ import type { ModelTokenBreakdown } from '../types';
 
 const DEFAULT_PRICING_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_FETCH_TIMEOUT_MS = 5_000;
+const DEFAULT_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
 
 export type LiteLlmModelPricing = {
   input_cost_per_token?: number;
@@ -265,7 +267,8 @@ export const BASELINE_MODEL_PRICING: Record<string, LiteLlmModelPricing> = {
     output_cost_per_token: 0.000025,
     completion_cost_per_token: 0.000025,
     cache_read_input_token_cost: 0.0000005,
-    input_cost_per_token_cache_hit: 0.0000005
+    input_cost_per_token_cache_hit: 0.0000005,
+    cache_creation_input_token_cost: 0.00000625
   },
   'claude-sonnet-4-6': {
     input_cost_per_token: 0.000003,
@@ -273,7 +276,8 @@ export const BASELINE_MODEL_PRICING: Record<string, LiteLlmModelPricing> = {
     output_cost_per_token: 0.000015,
     completion_cost_per_token: 0.000015,
     cache_read_input_token_cost: 0.0000003,
-    input_cost_per_token_cache_hit: 0.0000003
+    input_cost_per_token_cache_hit: 0.0000003,
+    cache_creation_input_token_cost: 0.00000375
   },
 
   // OpenAI Series
@@ -320,6 +324,13 @@ export const BASELINE_MODEL_PRICING: Record<string, LiteLlmModelPricing> = {
     input_cost_per_token_cache_hit: 0.00000055,
     output_cost_per_reasoning_token: 0.0000044
   },
+  'o1-pro': {
+    input_cost_per_token: 0.00015,
+    prompt_cost_per_token: 0.00015,
+    output_cost_per_token: 0.0006,
+    completion_cost_per_token: 0.0006,
+    output_cost_per_reasoning_token: 0.0006
+  },
 
   // DeepSeek Series
   'deepseek-chat': {
@@ -361,6 +372,7 @@ export const BASELINE_MODEL_PRICING: Record<string, LiteLlmModelPricing> = {
 export class LiteLlmPricingCatalog {
   private cache: PricingCacheEntry | undefined;
   private inFlight: Promise<LiteLlmPricingSnapshot> | undefined;
+  private lastFailure: { at: number; error: Error } | undefined;
   private readonly baselineExactIndex: Map<string, LiteLlmModelPricing>;
   private readonly baselineSuffixIndex: Map<string, LiteLlmModelPricing>;
 
@@ -377,8 +389,13 @@ export class LiteLlmPricingCatalog {
   }
 
   async getSnapshot(): Promise<LiteLlmPricingSnapshot> {
-    if (this.cache && this.now() - this.cache.fetchedAt < this.ttlMs) {
+    const currentNow = this.now();
+    if (this.cache && currentNow - this.cache.fetchedAt < this.ttlMs) {
       return { fetchedAt: this.cache.fetchedAt, priceMap: this.cache.priceMap };
+    }
+
+    if (this.lastFailure && currentNow - this.lastFailure.at < DEFAULT_FAILURE_BACKOFF_MS) {
+      throw this.lastFailure.error;
     }
 
     if (!this.inFlight) {
@@ -386,7 +403,13 @@ export class LiteLlmPricingCatalog {
     }
 
     try {
-      return await this.inFlight;
+      const snapshot = await this.inFlight;
+      this.lastFailure = undefined;
+      return snapshot;
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.lastFailure = { at: this.now(), error: err };
+      throw err;
     } finally {
       this.inFlight = undefined;
     }
@@ -394,34 +417,34 @@ export class LiteLlmPricingCatalog {
 
   resolveModelPricing(model: string): LiteLlmModelPricing | undefined {
     const aliases = buildModelAliases(model);
+    const baselineMatch = this.lookupInIndexes(aliases, this.baselineExactIndex, this.baselineSuffixIndex);
 
-    // 1. Try remote cache first if available
+    // 1. Try remote cache first if available, merging missing fields (e.g. cache_read) from baseline
     if (this.cache) {
-      for (const alias of aliases) {
-        const exactMatch = this.cache.exactIndex.get(alias);
-        if (exactMatch) {
-          return exactMatch;
-        }
-      }
-
-      for (const alias of aliases) {
-        const suffixMatch = this.cache.suffixIndex.get(alias);
-        if (suffixMatch) {
-          return suffixMatch;
-        }
+      const remoteMatch = this.lookupInIndexes(aliases, this.cache.exactIndex, this.cache.suffixIndex);
+      if (remoteMatch) {
+        return baselineMatch ? mergePricingWithFallback(remoteMatch, baselineMatch) : remoteMatch;
       }
     }
 
     // 2. Fallback to baseline pricing catalog
+    return baselineMatch;
+  }
+
+  private lookupInIndexes(
+    aliases: string[],
+    exactIndex: Map<string, LiteLlmModelPricing>,
+    suffixIndex: Map<string, LiteLlmModelPricing>
+  ): LiteLlmModelPricing | undefined {
     for (const alias of aliases) {
-      const exactMatch = this.baselineExactIndex.get(alias);
+      const exactMatch = exactIndex.get(alias);
       if (exactMatch) {
         return exactMatch;
       }
     }
 
     for (const alias of aliases) {
-      const suffixMatch = this.baselineSuffixIndex.get(alias);
+      const suffixMatch = suffixIndex.get(alias);
       if (suffixMatch) {
         return suffixMatch;
       }
@@ -431,7 +454,18 @@ export class LiteLlmPricingCatalog {
   }
 
   private async fetchSnapshot(): Promise<LiteLlmPricingSnapshot> {
-    const response = await this.fetchImpl(this.pricingUrl);
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
+    const timer = controller ? setTimeout(() => controller.abort(), DEFAULT_FETCH_TIMEOUT_MS) : undefined;
+    let response: Response;
+    try {
+      response = controller
+        ? await this.fetchImpl(this.pricingUrl, { signal: controller.signal })
+        : await this.fetchImpl(this.pricingUrl);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
     if (!response.ok) {
       throw new Error(`LiteLLM pricing fetch failed with status ${response.status}.`);
     }
@@ -494,12 +528,21 @@ export function parseLiteLlmPriceMap(input: unknown): Record<string, LiteLlmMode
     }
 
     const pricing = rawValue as Record<string, unknown>;
+    const inputCost = toFiniteNumber(pricing.input_cost_per_token ?? pricing.prompt_cost_per_token);
+    const outputCost = toFiniteNumber(pricing.output_cost_per_token ?? pricing.completion_cost_per_token);
+    const cacheReadCost = toFiniteNumber(pricing.cache_read_input_token_cost ?? pricing.input_cost_per_token_cache_hit);
+    const cacheWriteCost = toFiniteNumber(pricing.cache_creation_input_token_cost);
+    const reasoningCost = toFiniteNumber(pricing.output_cost_per_reasoning_token);
+    if (inputCost === undefined && outputCost === undefined && reasoningCost === undefined) {
+      continue;
+    }
+
     priceMap[model] = {
-      input_cost_per_token: toFiniteNumber(pricing.input_cost_per_token ?? pricing.prompt_cost_per_token),
-      output_cost_per_token: toFiniteNumber(pricing.output_cost_per_token ?? pricing.completion_cost_per_token),
-      cache_read_input_token_cost: toFiniteNumber(pricing.cache_read_input_token_cost ?? pricing.input_cost_per_token_cache_hit),
-      cache_creation_input_token_cost: toFiniteNumber(pricing.cache_creation_input_token_cost),
-      output_cost_per_reasoning_token: toFiniteNumber(pricing.output_cost_per_reasoning_token)
+      input_cost_per_token: inputCost,
+      output_cost_per_token: outputCost,
+      cache_read_input_token_cost: cacheReadCost,
+      cache_creation_input_token_cost: cacheWriteCost,
+      output_cost_per_reasoning_token: reasoningCost
     };
   }
 
@@ -621,6 +664,21 @@ function buildModelAliases(model: string): string[] {
     }
   }
 
+  // Claude 4.5 / 4.6
+  if (/^claude-opus-4[-.](?:5|6)$/u.test(bareBase)) {
+    aliases.add('claude-opus-4-6');
+    aliases.add('claude-opus-4.6');
+    aliases.add('anthropic/claude-opus-4-6');
+    aliases.add('anthropic/claude-opus-4.6');
+  }
+
+  if (/^claude-sonnet-4[-.](?:5|6)$/u.test(bareBase)) {
+    aliases.add('claude-sonnet-4-6');
+    aliases.add('claude-sonnet-4.6');
+    aliases.add('anthropic/claude-sonnet-4-6');
+    aliases.add('anthropic/claude-sonnet-4.6');
+  }
+
   // Claude 3.7
   if (/^claude-3[-.]7-sonnet(?:-[0-9]{8})?$/u.test(bareBase)) {
     aliases.add('claude-3-7-sonnet');
@@ -690,6 +748,22 @@ function buildModelAliases(model: string): string[] {
   }
 
   return Array.from(aliases);
+}
+
+function mergePricingWithFallback(
+  primary: LiteLlmModelPricing,
+  fallback: LiteLlmModelPricing
+): LiteLlmModelPricing {
+  return {
+    input_cost_per_token: primary.input_cost_per_token ?? primary.prompt_cost_per_token ?? fallback.input_cost_per_token ?? fallback.prompt_cost_per_token,
+    prompt_cost_per_token: primary.prompt_cost_per_token ?? primary.input_cost_per_token ?? fallback.prompt_cost_per_token ?? fallback.input_cost_per_token,
+    output_cost_per_token: primary.output_cost_per_token ?? primary.completion_cost_per_token ?? fallback.output_cost_per_token ?? fallback.completion_cost_per_token,
+    completion_cost_per_token: primary.completion_cost_per_token ?? primary.output_cost_per_token ?? fallback.completion_cost_per_token ?? fallback.output_cost_per_token,
+    cache_read_input_token_cost: primary.cache_read_input_token_cost ?? primary.input_cost_per_token_cache_hit ?? fallback.cache_read_input_token_cost ?? fallback.input_cost_per_token_cache_hit,
+    input_cost_per_token_cache_hit: primary.input_cost_per_token_cache_hit ?? primary.cache_read_input_token_cost ?? fallback.input_cost_per_token_cache_hit ?? fallback.cache_read_input_token_cost,
+    cache_creation_input_token_cost: primary.cache_creation_input_token_cost ?? fallback.cache_creation_input_token_cost,
+    output_cost_per_reasoning_token: primary.output_cost_per_reasoning_token ?? fallback.output_cost_per_reasoning_token
+  };
 }
 
 function normalizeModelKey(value: string): string {

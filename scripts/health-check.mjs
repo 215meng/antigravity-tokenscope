@@ -33,15 +33,19 @@ const KNOWN_USAGE_KEYS = new Set([
   'responseHeader'
 ]);
 
+const EXCLUDED_BRAIN_DIRS = new Set(['tempmediastorage']);
+
 function parseCliArgs(argv) {
   const args = {
     sessionRoot: path.join(os.homedir(), '.gemini', 'antigravity'),
     dataDir: null,
-    json: false
+    json: false,
+    fullScan: false
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--json') args.json = true;
+    else if (token === '--full-scan') args.fullScan = true;
     else if (token === '--session-root' && argv[i + 1]) {
       args.sessionRoot = path.resolve(argv[i + 1]);
       i += 1;
@@ -164,7 +168,7 @@ function collectDiskSessionIds(sessionRoot) {
   if (fs.existsSync(brainDir)) {
     try {
       for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
-        if (entry.isDirectory() && !entry.name.startsWith('.')) {
+        if (entry.isDirectory() && !entry.name.startsWith('.') && !EXCLUDED_BRAIN_DIRS.has(entry.name.toLowerCase())) {
           diskIds.add(entry.name);
         }
       }
@@ -186,11 +190,13 @@ function collectDiskSessionIds(sessionRoot) {
   return diskIds;
 }
 
-function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId) {
+function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId, options = {}) {
   const rpcRoot = path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1');
   const rawUnmapped = new Map();
   const unknownUsageFields = new Set();
   let scannedFiles = 0;
+  const fullScan = options.fullScan === true;
+  const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
 
   if (!fs.existsSync(rpcRoot)) {
     return { scannedFiles, rawUnmapped: [], unknownUsageFields: [] };
@@ -206,7 +212,14 @@ function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId) {
   for (const entry of sessionDirs) {
     if (!entry.isDirectory()) continue;
     const usagePath = path.join(rpcRoot, entry.name, 'usage.jsonl');
-    if (!fs.existsSync(usagePath)) continue;
+    let stat;
+    try {
+      stat = fs.statSync(usagePath);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile() || stat.size === 0) continue;
+    if (!fullScan && stat.mtimeMs < cutoffMs) continue;
     scannedFiles += 1;
 
     let content = '';
@@ -367,7 +380,7 @@ export function runHealthCheck(options = {}) {
   }
 
   // 3. Scan raw usage.jsonl before canonicalizeModelId fallback hides unknown/placeholder models
-  const rawScan = scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId);
+  const rawScan = scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId, { fullScan: options.fullScan === true });
   const unmappedMap = new Map();
   for (const item of rawScan.rawUnmapped) {
     unmappedMap.set(item.raw[0] ?? item.model, item);

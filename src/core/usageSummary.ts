@@ -71,6 +71,7 @@ export function createEmptyPeriodUsage(label = ''): PeriodUsageSummary {
 
 function accumulateBins(bins: ActivityHeatmapBin[], label: string): PeriodUsageSummary {
   const summary = createEmptyPeriodUsage(label);
+  const activeDates = new Set<string>();
   for (const bin of bins) {
     summary.totalTokens += bin.totalTokens || 0;
     summary.inputTokens += bin.inputTokens || 0;
@@ -80,10 +81,11 @@ function accumulateBins(bins: ActivityHeatmapBin[], label: string): PeriodUsageS
     summary.reasoningTokens += bin.reasoningTokens || 0;
     summary.costUsd += bin.costUsd || 0;
     summary.messageCount += bin.messageCount || 0;
-    if ((bin.totalTokens || 0) > 0) {
-      summary.activeDays += 1;
+    if ((bin.totalTokens || 0) > 0 && bin.date) {
+      activeDates.add(bin.date);
     }
   }
+  summary.activeDays = activeDates.size;
   summary.dailyAvgTokens = summary.activeDays > 0 ? Math.round(summary.totalTokens / summary.activeDays) : 0;
   return summary;
 }
@@ -93,7 +95,7 @@ export function computePeriodUsage(heatmap: ActivityHeatmapBin[], now: Date = ne
   const monthKey = formatLocalMonthKey(now);
 
   const todayBins = heatmap.filter((bin) => bin.date === todayKey);
-  const monthBins = heatmap.filter((bin) => bin.date.startsWith(monthKey));
+  const monthBins = heatmap.filter((bin) => bin.date.startsWith(`${monthKey}-`));
 
   return {
     today: accumulateBins(todayBins, todayKey),
@@ -126,11 +128,13 @@ export function buildCompactUsageSummary(state: DashboardState, now: Date = new 
 }
 
 function fmtInt(value: number): string {
-  return Math.round(value).toLocaleString('en-US');
+  const safe = Number.isFinite(value) ? value : 0;
+  return Math.round(safe).toLocaleString('en-US');
 }
 
 function fmtUsd(value: number): string {
-  return `$${value.toFixed(4)}`;
+  const safe = Number.isFinite(value) ? value : 0;
+  return `$${safe.toFixed(4)}`;
 }
 
 export function formatUsageSummaryText(
