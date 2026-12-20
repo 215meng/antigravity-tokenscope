@@ -11,7 +11,9 @@ export class DashboardPanel implements vscode.Disposable {
 
   constructor(
     private readonly extensionUri: vscode.Uri,
-    private readonly onRefresh: () => void
+    private readonly onRefresh: () => void,
+    private readonly onExportAll?: () => void,
+    private readonly onResetCache?: () => void
   ) {}
 
   show(state: DashboardState): void {
@@ -20,7 +22,7 @@ export class DashboardPanel implements vscode.Disposable {
     if (!this.panel) {
       this.panel = vscode.window.createWebviewPanel(
         'antigravityTokenMonitor.dashboard',
-        'Antigravity Token Monitor',
+        'Antigravity TokenScope',
         vscode.ViewColumn.One,
         {
           enableScripts: true,
@@ -31,7 +33,7 @@ export class DashboardPanel implements vscode.Disposable {
 
       this.panel.webview.html = getWebviewHtml(this.panel.webview, this.extensionUri);
       this.panel.onDidDispose(() => {
-        this.dispose(); // Clean up disposables on panel close
+        this.disposeListeners();
         this.panel = undefined;
         this.ready = false;
         this.lastPostedStateJson = undefined;
@@ -55,6 +57,16 @@ export class DashboardPanel implements vscode.Disposable {
           this.onRefresh();
           return;
         }
+
+        if (message.type === 'dashboard/exportAll') {
+          this.onExportAll?.();
+          return;
+        }
+
+        if (message.type === 'dashboard/resetCache') {
+          this.onResetCache?.();
+          return;
+        }
       }, null, this.disposables);
     }
 
@@ -68,7 +80,15 @@ export class DashboardPanel implements vscode.Disposable {
   }
 
   dispose(): void {
-    this.panel?.dispose();
+    const activePanel = this.panel;
+    this.panel = undefined;
+    this.ready = false;
+    this.lastPostedStateJson = undefined;
+    this.disposeListeners();
+    activePanel?.dispose();
+  }
+
+  private disposeListeners(): void {
     while (this.disposables.length > 0) {
       this.disposables.pop()?.dispose();
     }

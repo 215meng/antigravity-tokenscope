@@ -5,33 +5,130 @@
   import SparkBars from './SparkBars.svelte';
 
   export let sessions: DashboardSession[];
+  export let totalSessionCount: number | undefined = undefined;
+
+  type FilterMode = 'all' | 'active' | 'archived' | 'reported' | 'estimated';
+  type SortKey = 'recent' | 'total' | 'messages' | 'delta';
+
+  const PAGE_SIZE = 20;
+  let searchQuery = '';
+  let filterMode: FilterMode = 'all';
+  let sortKey: SortKey = 'recent';
+  let sortDesc = true;
+  let page = 1;
+
+  $: isTruncated = totalSessionCount !== undefined && totalSessionCount > sessions.length;
+
+  $: filteredSessions = (() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = sessions.filter((s) => {
+      if (filterMode === 'active' && s.status !== 'active') return false;
+      if (filterMode === 'archived' && s.status !== 'archived') return false;
+      if (filterMode === 'reported' && s.mode !== 'reported') return false;
+      if (filterMode === 'estimated' && s.mode !== 'estimated') return false;
+      if (q) {
+        return s.label.toLowerCase().includes(q) || s.sessionId.toLowerCase().includes(q);
+      }
+      return true;
+    });
+
+    const sorted = [...list].sort((a, b) => {
+      let diff = 0;
+      if (sortKey === 'total') diff = a.latest.totalTokens - b.latest.totalTokens;
+      else if (sortKey === 'messages') diff = a.messageCount - b.messageCount;
+      else if (sortKey === 'delta') diff = a.latestDelta.totalTokens - b.latestDelta.totalTokens;
+      else diff = a.lastModifiedMs - b.lastModifiedMs;
+      return sortDesc ? -diff : diff;
+    });
+    return sorted;
+  })();
+
+  $: totalPages = Math.max(1, Math.ceil(filteredSessions.length / PAGE_SIZE));
+  $: if (page > totalPages) page = totalPages;
+  $: pagedSessions = filteredSessions.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  function setFilter(next: FilterMode) {
+    filterMode = next;
+    page = 1;
+  }
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) {
+      sortDesc = !sortDesc;
+    } else {
+      sortKey = key;
+      sortDesc = true;
+    }
+    page = 1;
+  }
 </script>
 
 <article class="analytical-table-container">
   <div class="table-header">
-    <h2 class="section-title">{$i18n.sessionDeckTitle}</h2>
-    <div class="table-meta">{$i18n.sessionDeckSubtitle}</div>
+    <div class="title-group">
+      <h2 class="section-title">{$i18n.sessionDeckTitle}</h2>
+      <div class="table-meta">
+        {#if isTruncated && totalSessionCount !== undefined}
+          <span class="truncate-badge">{$i18n.truncatedSessionsNotice(sessions.length, totalSessionCount)}</span>
+        {:else}
+          {$i18n.sessionDeckSubtitle}
+        {/if}
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input
+        type="search"
+        class="search-input"
+        placeholder={$i18n.searchSessionsPlaceholder}
+        bind:value={searchQuery}
+        on:input={() => page = 1}
+      />
+      <div class="filter-group" role="group">
+        <button class="filter-btn" class:active={filterMode === 'all'} type="button" on:click={() => setFilter('all')}>{$i18n.filterAll}</button>
+        <button class="filter-btn" class:active={filterMode === 'active'} type="button" on:click={() => setFilter('active')}>{$i18n.filterActive}</button>
+        <button class="filter-btn" class:active={filterMode === 'archived'} type="button" on:click={() => setFilter('archived')}>{$i18n.filterArchived}</button>
+        <button class="filter-btn" class:active={filterMode === 'reported'} type="button" on:click={() => setFilter('reported')}>{$i18n.filterReported}</button>
+        <button class="filter-btn" class:active={filterMode === 'estimated'} type="button" on:click={() => setFilter('estimated')}>{$i18n.filterEstimated}</button>
+      </div>
+    </div>
   </div>
 
   <div class="table-scroll-area">
     <table class="data-table">
       <thead>
         <tr>
-          <th class="col-session">{$i18n.colSession}</th>
+          <th class="col-session">
+            <button class="sort-btn" type="button" on:click={() => toggleSort('recent')}>
+              {$i18n.colSession}{sortKey === 'recent' ? (sortDesc ? ' ↓' : ' ↑') : ''}
+            </button>
+          </th>
           <th class="col-mode">{$i18n.colMode}</th>
-          <th class="col-messages num">{$i18n.colMessages}</th>
-          <th class="col-total num">{$i18n.colTotal}</th>
-          <th class="col-delta num">{$i18n.colDelta}</th>
+          <th class="col-messages num">
+            <button class="sort-btn" type="button" on:click={() => toggleSort('messages')}>
+              {$i18n.colMessages}{sortKey === 'messages' ? (sortDesc ? ' ↓' : ' ↑') : ''}
+            </button>
+          </th>
+          <th class="col-total num">
+            <button class="sort-btn" type="button" on:click={() => toggleSort('total')}>
+              {$i18n.colTotal}{sortKey === 'total' ? (sortDesc ? ' ↓' : ' ↑') : ''}
+            </button>
+          </th>
+          <th class="col-delta num">
+            <button class="sort-btn" type="button" on:click={() => toggleSort('delta')}>
+              {$i18n.colDelta}{sortKey === 'delta' ? (sortDesc ? ' ↓' : ' ↑') : ''}
+            </button>
+          </th>
           <th class="col-pulse">{$i18n.colPulse}</th>
         </tr>
       </thead>
       <tbody>
-        {#if sessions.length > 0}
-          {#each sessions as session (session.sessionId)}
+        {#if pagedSessions.length > 0}
+          {#each pagedSessions as session (session.sessionId)}
             <tr class="data-row">
               <td class="col-session">
                 <div class="session-info">
-                  <div class="session-name">{session.label}</div>
+                  <div class="session-name" title="{session.label} ({session.sessionId})">{session.label}</div>
                   <div class="session-details">
                     <span>{formatDate(session.lastModifiedMs, $locale)}</span>
                     {#if session.status === 'archived'}
@@ -73,13 +170,23 @@
         {:else}
           <tr>
             <td colspan="6" class="empty-state">
-              <div class="empty-message">{$i18n.emptySessions}</div>
+              <div class="empty-message">{sessions.length === 0 ? $i18n.emptySessions : $i18n.noMatchingSessions}</div>
             </td>
           </tr>
         {/if}
       </tbody>
     </table>
   </div>
+
+  {#if filteredSessions.length > PAGE_SIZE}
+    <div class="pagination-bar">
+      <span class="page-info">{$i18n.pageSummary(page, totalPages, filteredSessions.length)}</span>
+      <div class="page-actions">
+        <button class="page-btn" type="button" disabled={page <= 1} on:click={() => page -= 1}>{$i18n.prevPage}</button>
+        <button class="page-btn" type="button" disabled={page >= totalPages} on:click={() => page += 1}>{$i18n.nextPage}</button>
+      </div>
+    </div>
+  {/if}
 </article>
 
 <style>
@@ -109,7 +216,14 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: rgba(255, 255, 255, 0.02);
+    flex-wrap: wrap;
+    gap: 10px;
+    background: var(--surface-subtle);
+  }
+  .title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .section-title {
     margin: 0;
@@ -122,6 +236,54 @@
   .table-meta {
     font-size: 11px;
     color: var(--muted);
+  }
+  .truncate-badge {
+    color: var(--warm);
+    font-weight: 500;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .search-input {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 11px;
+    min-width: 190px;
+  }
+  .search-input::placeholder {
+    color: var(--muted);
+  }
+  .filter-group {
+    display: inline-flex;
+    border: 1px solid var(--surface-line);
+    border-radius: 999px;
+    padding: 2px;
+    background: var(--surface-subtle);
+    flex-wrap: wrap;
+  }
+  .filter-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 140ms, color 140ms;
+  }
+  .filter-btn:hover {
+    color: var(--text);
+  }
+  .filter-btn.active {
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+    color: var(--text);
   }
   .table-scroll-area {
     overflow-x: auto;
@@ -139,12 +301,25 @@
     letter-spacing: 0.08em;
     color: var(--muted);
     border-bottom: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.01);
+    background: var(--surface-subtle);
     white-space: nowrap;
     text-align: left;
   }
+  .sort-btn {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+  .sort-btn:hover {
+    color: var(--text);
+  }
   td {
-    padding: var(--spacing-md) var(--spacing-md);
+    padding: 11px var(--spacing-md);
     border-bottom: 1px solid var(--surface-line);
     vertical-align: middle;
   }
@@ -152,7 +327,7 @@
     transition: background-color 120ms;
   }
   tbody tr:hover {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.03));
+    background: var(--surface-subtle);
   }
   tbody tr:last-child td {
     border-bottom: none;
@@ -162,22 +337,27 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .col-session { width: 40%; }
+  .col-session { width: 38%; }
   .col-mode { width: 20%; }
-  .col-messages { width: 10%; }
-  .col-total { width: 15%; }
-  .col-delta { width: 15%; }
-  .col-pulse { width: 10%; }
+  .col-messages { width: 9%; }
+  .col-total { width: 13%; }
+  .col-delta { width: 11%; }
+  .col-pulse { width: 9%; }
 
   .session-info {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xs);
+    min-width: 0;
   }
   .session-name {
     font-size: 13px;
     font-weight: 500;
     color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 420px;
   }
   .session-details {
     display: flex;
@@ -185,9 +365,6 @@
     gap: var(--spacing-sm);
     font-size: 10px;
     color: var(--muted);
-  }
-  .mono {
-    font-family: var(--code-font);
   }
   .dot-separator {
     opacity: 0.5;
@@ -208,33 +385,29 @@
     letter-spacing: 0.02em;
   }
   .status-archived {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.03));
+    background: var(--surface-subtle);
     color: var(--muted);
     border: 1px dashed var(--line);
   }
   .mode-reported {
-    background: rgba(136, 216, 176, 0.1);
+    background: color-mix(in srgb, var(--accent-strong) 12%, transparent);
     color: var(--accent-strong);
-    border: 1px solid rgba(136, 216, 176, 0.2);
+    border: 1px solid color-mix(in srgb, var(--accent-strong) 25%, transparent);
   }
   .mode-estimated {
-    background: rgba(247, 200, 115, 0.1);
+    background: color-mix(in srgb, var(--warm) 12%, transparent);
     color: var(--warm);
-    border: 1px solid rgba(247, 200, 115, 0.2);
+    border: 1px solid color-mix(in srgb, var(--warm) 25%, transparent);
   }
-  .source-rpc-artifact {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.05));
-    color: var(--muted);
-    border: 1px solid var(--line);
-  }
+  .source-rpc-artifact,
   .source-filesystem {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.02));
+    background: var(--surface-subtle);
     color: var(--muted);
     border: 1px solid var(--line);
   }
 
   .value-large {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 400;
     font-family: var(--code-font);
     color: var(--text);
@@ -242,7 +415,7 @@
   .delta-positive {
     color: var(--accent-strong);
     font-weight: 500;
-    background: rgba(136, 216, 176, 0.1);
+    background: color-mix(in srgb, var(--accent-strong) 12%, transparent);
     padding: 2px 6px;
     border-radius: 4px;
     font-family: var(--code-font);
@@ -253,22 +426,44 @@
   }
 
   .spark-container {
-    width: 80px;
+    width: 76px;
     height: 24px;
   }
 
   .empty-state {
-    padding: 64px 24px;
+    padding: 48px 24px;
     text-align: center;
   }
   .empty-message {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text);
-    margin-bottom: 4px;
-  }
-  .empty-submessage {
     font-size: 13px;
+    font-weight: 500;
     color: var(--muted);
+  }
+  .pagination-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px var(--spacing-lg);
+    border-top: 1px solid var(--line);
+    background: var(--surface-subtle);
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .page-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .page-btn {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 3px 12px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .page-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 </style>

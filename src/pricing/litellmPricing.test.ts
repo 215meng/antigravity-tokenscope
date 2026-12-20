@@ -319,5 +319,9 @@ describe('litellmPricing', () => {
     expect(opus46?.cache_read_input_token_cost).toBe(0.0000005);
     expect(opus46?.cache_creation_input_token_cost).toBe(0.00000625);
     expect(remoteCatalog.resolveModelPricing('o1-pro')?.input_cost_per_token).toBe(0.00015);
+    const helium = remoteCatalog.resolveModelPricing('gemini-4-helium');
+    expect(helium?.input_cost_per_token).toBe(0.0000015);
+    expect(helium?.output_cost_per_token).toBe(0.0000075);
+    expect(helium?.cache_read_input_token_cost).toBe(0.000000075);
   });
 });

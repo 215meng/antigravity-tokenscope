@@ -80,6 +80,8 @@
   .model-header {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
     font-size: 12px;
   }
   .model-name {
@@ -88,10 +90,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 140px;
+    flex: 1;
+    min-width: 0;
   }
   .model-tokens {
     color: var(--muted);
+    flex-shrink: 0;
+    font-family: var(--code-font);
+    font-variant-numeric: tabular-nums;
   }
   .bar-track {
     height: 5px;

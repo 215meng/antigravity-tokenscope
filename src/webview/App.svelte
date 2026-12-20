@@ -7,6 +7,7 @@
   import HeaderBar from './components/HeaderBar.svelte';
   import KpiStrip from './components/KpiStrip.svelte';
   import SessionLeaderboard from './components/SessionLeaderboard.svelte';
+  import UsageTrendChart from './components/UsageTrendChart.svelte';
   import ActivityHeatmap from './components/ActivityHeatmap.svelte';
   import ModelUsage from './components/ModelUsage.svelte';
   import SourceModeBreakdown from './components/SourceModeBreakdown.svelte';
@@ -74,12 +75,19 @@
 
       <div class="dashboard-grid">
         <section aria-label="Analysis Canvas" class="analysis-canvas">
+          <UsageTrendChart heatmap={insights.analytics.activityHeatmap} />
           <ActivityHeatmap heatmap={insights.analytics.activityHeatmap} />
           <ModelUsage models={insights.analytics.modelUsage} />
         </section>
 
         <aside aria-label="Operations Rail" class="operations-rail">
-          <TokenBreakdownPanel breakdown={insights.todayUsage} dateLabel={insights.todayUsage.label} />
+          <TokenBreakdownPanel
+            breakdown={insights.todayUsage}
+            dateLabel={insights.todayUsage.label}
+            monthBreakdown={insights.monthlyUsage}
+            monthLabel={insights.monthlyUsage.label}
+            last30DaysBreakdown={insights.last30DaysUsage}
+          />
         </aside>
       </div>
 
@@ -91,7 +99,7 @@
       </section>
 
       <section aria-label="Session Deck" class="session-deck">
-        <SessionLeaderboard sessions={insights.sortedSessions} />
+        <SessionLeaderboard sessions={insights.sortedSessions} totalSessionCount={insights.summary.sessionCount} />
       </section>
     </main>
   </div>

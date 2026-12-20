@@ -13,7 +13,7 @@ export function getWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; img-src ${webview.cspSource} data:; style-src 'unsafe-inline' ${webview.cspSource}; script-src 'nonce-${nonce}';"
     />
-    <title>Antigravity Token Monitor</title>
+    <title>Antigravity TokenScope</title>
     <style>
       :root {
         color-scheme: dark light;
@@ -74,6 +74,62 @@ export function getWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri
         --canvas-bg: transparent;
         --rail-bg: var(--panel);
         --deck-bg: var(--panel);
+      }
+
+      :root[data-theme="light"],
+      body.vscode-light {
+        color-scheme: light;
+        --bg: var(--vscode-editor-background, #f4f7f6);
+        --bg-elevated: var(--vscode-editorWidget-background, rgba(255, 255, 255, 0.94));
+        --panel: var(--vscode-panel-background, #ffffff);
+        --surface-base: var(--bg);
+        --surface-glass: color-mix(in srgb, var(--bg-elevated) 88%, #ffffff 12%);
+        --surface-elevated: #ffffff;
+        --popover-bg: #ffffff;
+        --panel-deep: #eaf0ee;
+        --line: var(--vscode-widget-border, rgba(15, 23, 42, 0.12));
+        --line-hover: rgba(13, 148, 136, 0.42);
+        --line-strong: var(--vscode-focusBorder, rgba(15, 23, 42, 0.22));
+        --edge-highlight: linear-gradient(90deg, transparent, rgba(13, 148, 136, 0.42), transparent);
+        --text: var(--vscode-editor-foreground, #0f172a);
+        --muted: var(--vscode-descriptionForeground, #475569);
+        --accent: #0f766e;
+        --accent-strong: #115e59;
+        --accent-emerald: #15803d;
+        --accent-cache: #2563eb;
+        --warm: #b45309;
+        --danger: #b91c1c;
+        --focus: #0284c7;
+        --surface-line: rgba(15, 23, 42, 0.08);
+        --surface-subtle: rgba(15, 23, 42, 0.035);
+        --track-bg: rgba(15, 23, 42, 0.08);
+        --bar-neutral: rgba(15, 23, 42, 0.28);
+        --shadow: 0 18px 42px rgba(15, 23, 42, 0.1);
+        --shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        --hm-0: rgba(15, 23, 42, 0.05);
+        --hm-border-0: rgba(15, 23, 42, 0.1);
+        --hm-1: #dff3fc;
+        --hm-2: #c0e6f8;
+        --hm-3: #9dd6f2;
+        --hm-4: #78c4ea;
+        --hm-5: #52b1e0;
+        --hm-6: #2e9ed4;
+        --hm-7: #1c88be;
+        --hm-8: #1471a1;
+        --hm-9: #0f5c85;
+        --hm-10: #0a4668;
+      }
+
+      body.vscode-light {
+        background:
+          radial-gradient(circle at 0% 0%, rgba(15, 118, 110, 0.05), transparent 42%),
+          radial-gradient(circle at 100% 0%, rgba(37, 99, 235, 0.04), transparent 38%),
+          linear-gradient(140deg, var(--bg) 0%, var(--panel-deep) 100%);
+      }
+      body.vscode-light .dashboard-app-shell::before {
+        background-image:
+          linear-gradient(rgba(15, 23, 42, 0.03) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(15, 23, 42, 0.03) 1px, transparent 1px);
       }
 
       * { box-sizing: border-box; }

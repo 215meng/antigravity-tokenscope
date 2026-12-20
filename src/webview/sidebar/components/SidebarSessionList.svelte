@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import type { DashboardSession } from '../../../types';
   import { formatCompact, formatRelative } from '../../lib/formatters';
   import { i18n, locale } from '../../lib/i18n';
@@ -7,11 +8,22 @@
   export let onOpenSession: (sessionId: string) => void;
 
   const MAX_COLLAPSED = 5;
+  const MAX_EXPANDED = 30;
   let expanded = false;
+  let nowMs = Date.now();
+  let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+  onMount(() => {
+    clockTimer = setInterval(() => { nowMs = Date.now(); }, 15_000);
+  });
+  onDestroy(() => {
+    if (clockTimer !== null) clearInterval(clockTimer);
+  });
 
   $: activeSessions = sessions.filter(s => s.status === 'active');
   $: archivedSessions = sessions.filter(s => s.status === 'archived');
-  $: visibleActive = expanded ? activeSessions : activeSessions.slice(0, MAX_COLLAPSED);
+  $: visibleActive = expanded ? activeSessions.slice(0, MAX_EXPANDED) : activeSessions.slice(0, MAX_COLLAPSED);
+  $: visibleArchived = expanded ? archivedSessions.slice(0, 10) : [];
   $: hiddenActiveCount = Math.max(0, activeSessions.length - MAX_COLLAPSED);
   $: maxSessionTokens = Math.max(...sessions.map(s => s.latest.totalTokens), 1);
 
@@ -32,14 +44,14 @@
         <button
           class="session-item"
           on:click={() => onOpenSession(session.sessionId)}
-          title={$i18n.sidebarOpenDashboardTitle}
+          title="{session.label} ({session.sessionId})"
         >
           <div class="session-row">
             <span class="session-name">{session.label}</span>
             <span class="session-tokens">{formatCompact(session.latest.totalTokens)}</span>
           </div>
           <div class="session-meta">
-            <span>{formatRelative(session.lastModifiedMs, Date.now(), $locale)}</span>
+            <span>{formatRelative(session.lastModifiedMs, nowMs, $locale)}</span>
             <span>•</span>
             <span>{session.messageCount} {$i18n.msgShort}</span>
             {#if session.latestDelta.totalTokens > 0}
@@ -72,18 +84,18 @@
         <span>{archivedSessions.length} {$i18n.archivedCountSuffix}</span>
       </div>
       <div class="sessions">
-        {#each archivedSessions as session (session.sessionId)}
+        {#each visibleArchived as session (session.sessionId)}
           <button
             class="session-item archived"
             on:click={() => onOpenSession(session.sessionId)}
-            title={$i18n.sidebarOpenDashboardTitle}
+            title="{session.label} ({session.sessionId})"
           >
             <div class="session-row">
               <span class="session-name">{session.label}</span>
               <span class="session-tokens">{formatCompact(session.latest.totalTokens)}</span>
             </div>
             <div class="session-meta">
-              <span>{formatRelative(session.lastModifiedMs, Date.now(), $locale)}</span>
+              <span>{formatRelative(session.lastModifiedMs, nowMs, $locale)}</span>
             </div>
           </button>
         {/each}

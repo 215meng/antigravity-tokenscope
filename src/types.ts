@@ -205,7 +205,9 @@ export type DashboardState = {
 export type WebviewToExtensionMessage =
   | { type: 'dashboard/ready' }
   | { type: 'dashboard/refresh' }
-  | { type: 'dashboard/autoRefresh' };
+  | { type: 'dashboard/autoRefresh' }
+  | { type: 'dashboard/exportAll' }
+  | { type: 'dashboard/resetCache' };
 
 export type ExtensionToWebviewMessage =
   | { type: 'dashboard/state'; payload: DashboardState }

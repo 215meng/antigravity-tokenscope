@@ -18,6 +18,7 @@ const PLACEHOLDER_MODEL_MAP: Record<string, string> = {
   'MODEL_PLACEHOLDER_M532': 'gemini-4-neon',
   'MODEL_PLACEHOLDER_M533': 'gemini-4-neon',
   'MODEL_PLACEHOLDER_M537': 'orchestrator-neon',
+  'MODEL_PLACEHOLDER_M557': 'gemini-4-helium',
   'MODEL_PLACEHOLDER_M668': 'orchestrator-argon',
   'MODEL_PLACEHOLDER_M669': 'gemini-4-hydrogen-orchestrator',
   'MODEL_PLACEHOLDER_M670': 'gemini-4-carbon',
@@ -179,6 +180,10 @@ export function canonicalizeModelId(rawModel?: string): string {
     return 'gemini-4-carbon';
   }
 
+  if (/gemini.*4.*helium|\bhelium\b|m557/i.test(normalized)) {
+    return 'gemini-4-helium';
+  }
+
   // 动态兼容未来新推出的 Gemini 4 <Element> 家族（如 Gemini 4 Helium (Medium)）
   const dynamicGemini4Match = normalized.match(/gemini[\s._-]*4[\s._-]+([a-z]+)/i);
   if (dynamicGemini4Match?.[1]) {
@@ -279,6 +284,7 @@ export function formatModelDisplayName(model?: string): string {
     'gemini-4-argon': 'Gemini 4 Argon',
     'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
     'gemini-4-carbon': 'Gemini 4 Carbon',
+    'gemini-4-helium': 'Gemini 4 Helium',
     'gemini-4-hydrogen-orchestrator': 'Gemini 4 Hydrogen (Orchestrator)',
     'orchestrator-neon': 'Orchestrator (Neon)',
     'orchestrator-carbon': 'Orchestrator (Carbon)',

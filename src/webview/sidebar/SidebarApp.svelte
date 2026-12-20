@@ -62,10 +62,10 @@
         <button class="lang-btn" type="button" on:click={toggleLocale} title={$i18n.langSwitchTitle}>
           {$i18n.langSwitchLabel}
         </button>
-        <button class="icon-btn" type="button" on:click={handleRefresh} disabled={isRefreshing} title={$i18n.sidebarRefreshTitle}>
+        <button class="icon-btn" type="button" on:click={handleRefresh} disabled={isRefreshing} title={$i18n.sidebarRefreshTitle} aria-label={$i18n.sidebarRefreshTitle}>
           <svg class:spinning={isRefreshing} width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.451 5.609l-.579-.939-1.068.812-.076.094c.335.57.528 1.236.528 1.949 0 2.044-1.6 3.703-3.588 3.703-1.987 0-3.599-1.659-3.599-3.703C5.069 5.481 6.681 3.822 8.668 3.822c.32 0 .631.047.926.131l-.85.85h2.932V1.87l-.907.906A5.266 5.266 0 008.668 2.12c-2.898 0-5.244 2.421-5.244 5.405 0 2.985 2.346 5.405 5.244 5.405 2.898 0 5.244-2.42 5.244-5.405a5.44 5.44 0 00-.461-2.176v.26z"/></svg>
         </button>
-        <button class="icon-btn" type="button" on:click={handleOpenDashboard} title={$i18n.sidebarOpenDashboardTitle}>
+        <button class="icon-btn" type="button" on:click={handleOpenDashboard} title={$i18n.sidebarOpenDashboardTitle} aria-label={$i18n.sidebarOpenDashboardTitle}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 1H6v1H2v12h12v-4h1v4.5l-.5.5h-13l-.5-.5v-13l.5-.5z"/><path d="M15 1.5V8h-1V2.707L7.243 9.465l-.707-.708L13.293 2H8V1h6.5l.5.5z"/></svg>
         </button>
       </div>
@@ -217,7 +217,7 @@
     padding: 4px 12px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--surface-subtle);
     color: var(--text);
     cursor: pointer;
     font-size: 12px;
@@ -225,9 +225,9 @@
   .sync-banner {
     padding: 8px 10px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--line);
-    background: rgba(136, 216, 176, 0.08);
-    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent-strong);
     font-size: 11px;
     line-height: 1.4;
   }

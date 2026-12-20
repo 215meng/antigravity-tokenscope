@@ -5,17 +5,40 @@
 
   export let breakdown: TokenBreakdown;
   export let dateLabel = '';
+  export let monthBreakdown: TokenBreakdown | undefined = undefined;
+  export let monthLabel = '';
+  export let last30DaysBreakdown: TokenBreakdown | undefined = undefined;
 
-  $: cacheTokens = breakdown.cacheReadTokens + breakdown.cacheWriteTokens;
-  $: categorizedTotal = breakdown.inputTokens + breakdown.outputTokens + cacheTokens + breakdown.reasoningTokens;
+  type BreakdownPeriod = 'today' | 'month' | '30d';
+  let activePeriod: BreakdownPeriod = 'today';
+
+  $: activeBreakdown = activePeriod === 'month' && monthBreakdown
+    ? monthBreakdown
+    : activePeriod === '30d' && last30DaysBreakdown
+      ? last30DaysBreakdown
+      : breakdown;
+  $: activeDateMeta = activePeriod === 'month'
+    ? (monthLabel || $i18n.periodMonth)
+    : activePeriod === '30d'
+      ? $i18n.period30d
+      : (dateLabel ? `${$i18n.todayPrefix} (${dateLabel})` : $i18n.todayPrefix);
+  $: activeFocusLabel = activePeriod === 'month'
+    ? $i18n.monthlyCumulative
+    : activePeriod === '30d'
+      ? $i18n.last30Days
+      : $i18n.todayFocus;
+  $: hasSwitcher = Boolean(monthBreakdown || last30DaysBreakdown);
+
+  $: cacheTokens = activeBreakdown.cacheReadTokens + activeBreakdown.cacheWriteTokens;
+  $: categorizedTotal = activeBreakdown.inputTokens + activeBreakdown.outputTokens + cacheTokens + activeBreakdown.reasoningTokens;
   $: total = Math.max(categorizedTotal, 1);
-  $: cacheHitPct = categorizedTotal > 0 ? (breakdown.cacheReadTokens / categorizedTotal) * 100 : 0;
+  $: cacheHitPct = categorizedTotal > 0 ? (activeBreakdown.cacheReadTokens / categorizedTotal) * 100 : 0;
 
   $: items = [
-    { key: 'input', label: $i18n.inputLabel, tokens: breakdown.inputTokens, pct: (breakdown.inputTokens / total) * 100 },
-    { key: 'output', label: $i18n.outputLabel, tokens: breakdown.outputTokens, pct: (breakdown.outputTokens / total) * 100 },
+    { key: 'input', label: $i18n.inputLabel, tokens: activeBreakdown.inputTokens, pct: (activeBreakdown.inputTokens / total) * 100 },
+    { key: 'output', label: $i18n.outputLabel, tokens: activeBreakdown.outputTokens, pct: (activeBreakdown.outputTokens / total) * 100 },
     { key: 'cache', label: $i18n.cacheLabel, tokens: cacheTokens, pct: (cacheTokens / total) * 100 },
-    { key: 'reasoning', label: $i18n.reasoningLabel, tokens: breakdown.reasoningTokens, pct: (breakdown.reasoningTokens / total) * 100 }
+    { key: 'reasoning', label: $i18n.reasoningLabel, tokens: activeBreakdown.reasoningTokens, pct: (activeBreakdown.reasoningTokens / total) * 100 }
   ];
 
   const formatPct = (pct: number) => pct < 0.1 && pct > 0 ? '<0.1%' : `${pct.toFixed(1)}%`;
@@ -23,15 +46,28 @@
 
 <article class="analytical-card">
   <div class="card-header">
-    <h2 class="section-title">{$i18n.tokenBreakdownTitle}</h2>
-    <div class="card-meta">{dateLabel ? `${$i18n.todayPrefix} (${dateLabel})` : $i18n.todayPrefix}</div>
+    <div>
+      <h2 class="section-title">{$i18n.tokenBreakdownTitle}</h2>
+      <div class="card-meta">{activeDateMeta}</div>
+    </div>
+    {#if hasSwitcher}
+      <div class="period-tabs" role="tablist">
+        <button class="period-tab" class:active={activePeriod === 'today'} type="button" on:click={() => activePeriod = 'today'}>{$i18n.periodToday}</button>
+        {#if monthBreakdown}
+          <button class="period-tab" class:active={activePeriod === 'month'} type="button" on:click={() => activePeriod = 'month'}>{$i18n.periodMonth}</button>
+        {/if}
+        {#if last30DaysBreakdown}
+          <button class="period-tab" class:active={activePeriod === '30d'} type="button" on:click={() => activePeriod = '30d'}>{$i18n.period30d}</button>
+        {/if}
+      </div>
+    {/if}
   </div>
 
   <div class="card-body">
     <div class="total-header-row">
       <div class="total-display">
-        <span class="total-number">{formatNumber(breakdown.totalTokens)}</span>
-        <span class="total-label">{$i18n.todayFocus}</span>
+        <span class="total-number">{formatNumber(activeBreakdown.totalTokens)}</span>
+        <span class="total-label">{activeFocusLabel}</span>
       </div>
       {#if categorizedTotal > 0}
         <span class="cache-hit-badge">
@@ -42,8 +78,8 @@
 
     <div class="coverage-copy">
       <span>{$i18n.classifiedTotal}: {formatNumber(categorizedTotal)}</span>
-      {#if breakdown.totalTokens !== categorizedTotal}
-        <span>• {formatPct(categorizedTotal / Math.max(breakdown.totalTokens, 1) * 100)} {$i18n.classifiedPct}</span>
+      {#if activeBreakdown.totalTokens !== categorizedTotal}
+        <span>• {formatPct(categorizedTotal / Math.max(activeBreakdown.totalTokens, 1) * 100)} {$i18n.classifiedPct}</span>
       {/if}
     </div>
 
@@ -90,8 +126,34 @@
     letter-spacing: -0.01em;
   }
   .card-meta {
-    font-size: 12px;
+    font-size: 11px;
     color: var(--muted);
+    margin-top: 2px;
+  }
+  .period-tabs {
+    display: inline-flex;
+    border: 1px solid var(--surface-line);
+    border-radius: 999px;
+    padding: 2px;
+    background: var(--surface-subtle);
+  }
+  .period-tab {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 140ms, color 140ms;
+  }
+  .period-tab:hover {
+    color: var(--text);
+  }
+  .period-tab.active {
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+    color: var(--text);
   }
   .card-body {
     background: var(--surface-glass, var(--panel));

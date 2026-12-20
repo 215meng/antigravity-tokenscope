@@ -6,37 +6,66 @@
 
   export let models: ModelUsageBreakdown[];
 
-  $: maxTokens = Math.max(...models.map(m => m.totalTokens), 1);
+  const DEFAULT_VISIBLE = 6;
+  let sortMode: 'tokens' | 'cost' = 'tokens';
+  let expanded = false;
+
+  $: sortedModels = [...models].sort((a, b) => {
+    if (sortMode === 'cost') {
+      return (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.totalTokens - a.totalTokens;
+    }
+    return b.totalTokens - a.totalTokens;
+  });
+
+  $: visibleModels = expanded ? sortedModels : sortedModels.slice(0, DEFAULT_VISIBLE);
+  $: hasMore = sortedModels.length > DEFAULT_VISIBLE;
+  $: totalCostAll = models.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
+  $: maxMetric = sortMode === 'cost'
+    ? Math.max(...models.map((m) => m.costUsd ?? 0), 0.0001)
+    : Math.max(...models.map((m) => m.totalTokens), 1);
 </script>
 
 <article class="analytical-card">
   <div class="card-header">
-    <h2 class="section-title">{$i18n.modelUsageTitle}</h2>
-    <div class="card-meta">{$i18n.modelUsageSubtitle}</div>
+    <div class="header-left">
+      <h2 class="section-title">{$i18n.modelUsageTitle}</h2>
+      <div class="card-meta">{$i18n.modelUsageSubtitle}</div>
+    </div>
+    <div class="sort-tabs" role="group">
+      <button class="sort-tab" class:active={sortMode === 'tokens'} type="button" on:click={() => sortMode = 'tokens'}>{$i18n.sortByTokens}</button>
+      <button class="sort-tab" class:active={sortMode === 'cost'} type="button" on:click={() => sortMode = 'cost'}>{$i18n.sortByCost}</button>
+    </div>
   </div>
 
   <div class="card-body">
-    {#if models.length > 0}
+    {#if visibleModels.length > 0}
       <div class="model-list">
-        {#each models as model}
+        {#each visibleModels as model (model.model)}
+          {@const metricVal = sortMode === 'cost' ? (model.costUsd ?? 0) : model.totalTokens}
+          {@const costSharePct = totalCostAll > 0 && model.costUsd ? (model.costUsd / totalCostAll) * 100 : 0}
           <div class="model-item">
             <div class="model-info">
-              <span class="model-name">{formatModelDisplayName(model.model)}</span>
+              <span class="model-name" title={formatModelDisplayName(model.model)}>{formatModelDisplayName(model.model)}</span>
               <span class="model-stats">
                 {formatNumber(model.totalTokens)} Tokens • {model.sessionCount} {$i18n.sessionsCountSuffix}
                 {#if model.pricingStatus === 'priced' && model.costUsd !== undefined}
-                  • {formatUsd(model.costUsd)}
+                  • {formatUsd(model.costUsd)}{#if costSharePct >= 0.5} <span class="cost-share">({costSharePct.toFixed(0)}%)</span>{/if}
                 {:else if model.pricingNote}
                   • {model.pricingNote === 'No LiteLLM pricing match.' || model.pricingNote === '未匹配 LiteLLM 价格表' ? $i18n.noPricingMatch : model.pricingNote}
                 {/if}
               </span>
             </div>
             <div class="bar-container">
-              <div class="bar" style="width: {(model.totalTokens / maxTokens) * 100}%"></div>
+              <div class="bar" class:cost-mode={sortMode === 'cost'} style="width: {(metricVal / maxMetric) * 100}%"></div>
             </div>
           </div>
         {/each}
       </div>
+      {#if hasMore}
+        <button class="expand-btn" type="button" on:click={() => expanded = !expanded}>
+          {expanded ? $i18n.collapseModels : $i18n.showAllModels(sortedModels.length)}
+        </button>
+      {/if}
     {:else}
       <div class="empty-state">{$i18n.emptyModels}</div>
     {/if}
@@ -71,7 +100,14 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: rgba(255, 255, 255, 0.01);
+    flex-wrap: wrap;
+    gap: 8px;
+    background: var(--surface-subtle);
+  }
+  .header-left {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
   }
   .section-title {
     margin: 0;
@@ -85,33 +121,67 @@
     font-size: 11px;
     color: var(--muted);
   }
+  .sort-tabs {
+    display: inline-flex;
+    border: 1px solid var(--surface-line);
+    border-radius: 999px;
+    padding: 2px;
+    background: var(--surface-subtle);
+  }
+  .sort-tab {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 140ms, color 140ms;
+  }
+  .sort-tab.active {
+    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+    color: var(--text);
+  }
   .card-body {
     padding: var(--spacing-md);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
   }
   .model-list {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
+    gap: 12px;
   }
   .model-item {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: 5px;
   }
   .model-info {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
     font-size: 12px;
   }
   .model-name {
     font-weight: 600;
     color: var(--text);
     font-family: var(--code-font);
+    min-width: 0;
+    word-break: break-word;
   }
   .model-stats {
     color: var(--muted);
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cost-share {
+    color: var(--accent-strong);
+    font-weight: 500;
   }
   .bar-container {
     height: 7px;
@@ -124,6 +194,23 @@
     background: linear-gradient(90deg, var(--accent), var(--accent-emerald, var(--accent-strong)));
     border-radius: 999px;
     transition: width 0.5s var(--ease-spring, ease);
+  }
+  .bar.cost-mode {
+    background: linear-gradient(90deg, var(--accent-emerald, var(--accent)), var(--warm));
+  }
+  .expand-btn {
+    border: 1px dashed var(--line);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 11px;
+    cursor: pointer;
+    transition: border-color 140ms, color 140ms;
+  }
+  .expand-btn:hover {
+    border-color: var(--accent);
+    color: var(--text);
   }
   .empty-state {
     color: var(--muted);

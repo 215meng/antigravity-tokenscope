@@ -1,45 +1,52 @@
-import type { DashboardState, TokenBreakdown } from '../../types';
-import { computePeriodUsage, type PeriodUsageSummary } from '../../core/usageSummary';
+import type { DashboardState } from '../../types';
+import { computePeriodUsage, createEmptyPeriodUsage, type PeriodUsageSummary } from '../../core/usageSummary';
 
 type DerivedDashboardInsights = DashboardState & {
-  tokenBreakdown: TokenBreakdown;
   monthlyUsage: PeriodUsageSummary;
   todayUsage: PeriodUsageSummary;
+  last30DaysUsage: PeriodUsageSummary;
   hasSessions: boolean;
   sortedSessions: DashboardState['sessions'];
 };
+
+function computeLastNDaysUsage(
+  heatmap: DashboardState['analytics']['activityHeatmap'],
+  days: number,
+  label: string
+): PeriodUsageSummary {
+  const summary = createEmptyPeriodUsage(label);
+  const recent = heatmap.slice(-days);
+  const activeDates = new Set<string>();
+  for (const bin of recent) {
+    summary.totalTokens += bin.totalTokens || 0;
+    summary.inputTokens += bin.inputTokens || 0;
+    summary.outputTokens += bin.outputTokens || 0;
+    summary.cacheReadTokens += bin.cacheReadTokens || 0;
+    summary.cacheWriteTokens += bin.cacheWriteTokens || 0;
+    summary.reasoningTokens += bin.reasoningTokens || 0;
+    summary.costUsd += bin.costUsd || 0;
+    summary.messageCount += bin.messageCount || 0;
+    if ((bin.totalTokens || 0) > 0 && bin.date) {
+      activeDates.add(bin.date);
+    }
+  }
+  summary.activeDays = activeDates.size;
+  summary.dailyAvgTokens = summary.activeDays > 0 ? Math.round(summary.totalTokens / summary.activeDays) : 0;
+  return summary;
+}
 
 export function deriveDashboardInsights(
   state: DashboardState,
   now: Date = new Date()
 ): DerivedDashboardInsights {
-  const tokenBreakdown: TokenBreakdown = {
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    reasoningTokens: 0,
-    totalTokens: 0,
-  };
-
-  for (const session of state.sessions) {
-    tokenBreakdown.inputTokens += session.latest.inputTokens || 0;
-    tokenBreakdown.outputTokens += session.latest.outputTokens || 0;
-    tokenBreakdown.cacheReadTokens += session.latest.cacheReadTokens || 0;
-    tokenBreakdown.cacheWriteTokens += session.latest.cacheWriteTokens || 0;
-    tokenBreakdown.reasoningTokens += session.latest.reasoningTokens || 0;
-    tokenBreakdown.totalTokens += session.latest.totalTokens || 0;
-  }
-
   const periodUsage = computePeriodUsage(state.analytics.activityHeatmap, now);
+  const last30DaysUsage = computeLastNDaysUsage(state.analytics.activityHeatmap, 30, '30d');
 
-  // In phase 1, we just pass through the state, but this is where we would
-  // compute derived metrics like top models, cost estimates, etc.
   return {
     ...state,
-    tokenBreakdown,
     monthlyUsage: periodUsage.month,
     todayUsage: periodUsage.today,
+    last30DaysUsage,
     hasSessions: state.summary.sessionCount > 0 || state.sessions.length > 0,
     sortedSessions: [...state.sessions].sort((a, b) => {
       if (a.status !== b.status) {

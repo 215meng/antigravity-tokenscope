@@ -84,6 +84,16 @@ export const BASELINE_MODEL_PRICING: Record<string, LiteLlmModelPricing> = {
     input_cost_per_token_cache_hit: 0.0000001,
     output_cost_per_reasoning_token: 0.00001
   },
+  // Aligned with gemini-4-hydrogen per user confirmation
+  'gemini-4-helium': {
+    input_cost_per_token: 0.0000015,
+    prompt_cost_per_token: 0.0000015,
+    output_cost_per_token: 0.0000075,
+    completion_cost_per_token: 0.0000075,
+    cache_read_input_token_cost: 0.000000075,
+    input_cost_per_token_cache_hit: 0.000000075,
+    output_cost_per_reasoning_token: 0.0000075
+  },
   'orchestrator-neon': {
     input_cost_per_token: 0.000003,
     prompt_cost_per_token: 0.000003,

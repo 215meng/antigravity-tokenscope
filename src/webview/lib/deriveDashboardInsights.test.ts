@@ -8,14 +8,9 @@ describe('deriveDashboardInsights', () => {
     
     expect(insights.hasSessions).toBe(true);
     expect(insights.sortedSessions.length).toBe(2);
-    expect(insights.tokenBreakdown.inputTokens).toBe(300);
-    expect(insights.tokenBreakdown.outputTokens).toBe(150);
-    expect(insights.tokenBreakdown.cacheReadTokens).toBe(60);
-    expect(insights.tokenBreakdown.cacheWriteTokens).toBe(30);
-    expect(insights.tokenBreakdown.reasoningTokens).toBe(60);
-    expect(insights.tokenBreakdown.totalTokens).toBe(600);
     expect(insights.sortedSessions[0].sessionId).toBe('session-1');
     expect(insights.sortedSessions[1].sessionId).toBe('session-2');
+    expect(insights.last30DaysUsage.label).toBe('30d');
   });
 
   it('handles empty sessions', () => {
@@ -74,5 +69,7 @@ describe('deriveDashboardInsights', () => {
     expect(insights.monthlyUsage.dailyAvgTokens).toBe(1000);
     expect(insights.todayUsage.label).toBe('2026-11-24');
     expect(insights.todayUsage.totalTokens).toBe(800);
+    expect(insights.last30DaysUsage.totalTokens).toBe(2000);
+    expect(insights.last30DaysUsage.activeDays).toBe(2);
   });
 });

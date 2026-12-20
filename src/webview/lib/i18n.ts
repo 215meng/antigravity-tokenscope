@@ -184,6 +184,57 @@ export type TranslationDict = {
   exportingText: string;
   notStarted: string;
   idleText: string;
+
+  // Trend chart & period switch
+  trendTitle: string;
+  trendSubtitle: string;
+  trendTokens: string;
+  trendCost: string;
+  trendCacheHit: string;
+  range7d: string;
+  range30d: string;
+  range90d: string;
+  periodToday: string;
+  periodMonth: string;
+  period30d: string;
+  trendTotalLabel: string;
+  trendPeakLabel: string;
+  trendAvgLabel: string;
+
+  // Model sort & expand
+  sortByTokens: string;
+  sortByCost: string;
+  showAllModels: (n: number) => string;
+  collapseModels: string;
+  costShareLabel: string;
+
+  // Session leaderboard controls
+  searchSessionsPlaceholder: string;
+  filterAll: string;
+  filterActive: string;
+  filterArchived: string;
+  filterReported: string;
+  filterEstimated: string;
+  truncatedSessionsNotice: (shown: number, total: number) => string;
+  pageSummary: (current: number, totalPages: number, totalItems: number) => string;
+  prevPage: string;
+  nextPage: string;
+  noMatchingSessions: string;
+
+  // Export & Pipeline Actions
+  exportCsv: string;
+  exportJson: string;
+  exportSuccess: (fmt: string) => string;
+  forceExportBtn: string;
+  resetCacheBtn: string;
+  resetCacheConfirm: string;
+  confirmBtn: string;
+  cancelBtn: string;
+  lastSyncLabel: string;
+  pollIntervalLabel: string;
+  missingModelsLabel: string;
+  exportPipelineIdleMsg: string;
+  exportPipelineRunningMsg: string;
 };
 
 const ZH_DICT: TranslationDict = {
@@ -324,7 +375,54 @@ const ZH_DICT: TranslationDict = {
   syncingText: '同步中...',
   exportingText: '导出中...',
   notStarted: '未同步',
-  idleText: '空闲'
+  idleText: '空闲',
+
+  trendTitle: '每日消耗趋势',
+  trendSubtitle: '多维指标切换',
+  trendTokens: 'Token 量',
+  trendCost: '预估费用',
+  trendCacheHit: '缓存命中率',
+  range7d: '7天',
+  range30d: '30天',
+  range90d: '90天',
+  periodToday: '今日',
+  periodMonth: '本月',
+  period30d: '近30天',
+  trendTotalLabel: '周期合计',
+  trendPeakLabel: '单日峰值',
+  trendAvgLabel: '日均',
+
+  sortByTokens: '按用量',
+  sortByCost: '按费用',
+  showAllModels: (n) => `展开全部 ${n} 个模型`,
+  collapseModels: '收起',
+  costShareLabel: '费用占比',
+
+  searchSessionsPlaceholder: '搜索会话标题或 ID...',
+  filterAll: '全部',
+  filterActive: '活跃',
+  filterArchived: '已归档',
+  filterReported: 'Reported',
+  filterEstimated: 'Estimated',
+  truncatedSessionsNotice: (shown, total) => `已载入最近 ${shown} / ${total} 个会话（受限于视图载荷上限）`,
+  pageSummary: (current, totalPages, totalItems) => `第 ${current}/${totalPages} 页 · 共 ${totalItems} 条`,
+  prevPage: '上一页',
+  nextPage: '下一页',
+  noMatchingSessions: '没有匹配的会话',
+
+  exportCsv: '导出 CSV',
+  exportJson: '导出 JSON',
+  exportSuccess: (fmt) => `已导出 ${fmt}`,
+  forceExportBtn: '强制全量导出',
+  resetCacheBtn: '重建缓存索引',
+  resetCacheConfirm: '确定清空缓存并重新解析全部会话？',
+  confirmBtn: '确认',
+  cancelBtn: '取消',
+  lastSyncLabel: '最近同步',
+  pollIntervalLabel: '轮询间隔',
+  missingModelsLabel: '未匹配定价',
+  exportPipelineIdleMsg: '后台 JSONL 导出空闲中。',
+  exportPipelineRunningMsg: '正在导出 Antigravity 会话...'
 };
 
 const EN_DICT: TranslationDict = {
@@ -465,7 +563,54 @@ const EN_DICT: TranslationDict = {
   syncingText: 'Syncing...',
   exportingText: 'Exporting...',
   notStarted: 'Idle',
-  idleText: 'Idle'
+  idleText: 'Idle',
+
+  trendTitle: 'Daily Trend',
+  trendSubtitle: 'Switch metric & window',
+  trendTokens: 'Tokens',
+  trendCost: 'Est. Cost',
+  trendCacheHit: 'Cache Hit',
+  range7d: '7d',
+  range30d: '30d',
+  range90d: '90d',
+  periodToday: 'Today',
+  periodMonth: 'Month',
+  period30d: '30d',
+  trendTotalLabel: 'Window Total',
+  trendPeakLabel: 'Peak Day',
+  trendAvgLabel: 'Daily Avg',
+
+  sortByTokens: 'Tokens',
+  sortByCost: 'Cost',
+  showAllModels: (n) => `Show all ${n} models`,
+  collapseModels: 'Collapse',
+  costShareLabel: 'Cost share',
+
+  searchSessionsPlaceholder: 'Search session title or ID...',
+  filterAll: 'All',
+  filterActive: 'Active',
+  filterArchived: 'Archived',
+  filterReported: 'Reported',
+  filterEstimated: 'Estimated',
+  truncatedSessionsNotice: (shown, total) => `Loaded latest ${shown} / ${total} sessions (payload cap)`,
+  pageSummary: (current, totalPages, totalItems) => `Page ${current}/${totalPages} · ${totalItems} items`,
+  prevPage: 'Prev',
+  nextPage: 'Next',
+  noMatchingSessions: 'No matching sessions',
+
+  exportCsv: 'CSV',
+  exportJson: 'JSON',
+  exportSuccess: (fmt) => `Exported ${fmt}`,
+  forceExportBtn: 'Force Export All',
+  resetCacheBtn: 'Reset Cache',
+  resetCacheConfirm: 'Clear cache and reprocess all sessions?',
+  confirmBtn: 'Confirm',
+  cancelBtn: 'Cancel',
+  lastSyncLabel: 'Last Sync',
+  pollIntervalLabel: 'Poll Interval',
+  missingModelsLabel: 'Unpriced',
+  exportPipelineIdleMsg: 'Background JSONL export is idle.',
+  exportPipelineRunningMsg: 'Exporting Antigravity sessions...'
 };
 
 export const i18n = derived(locale, ($locale) => ($locale === 'en' ? EN_DICT : ZH_DICT));

@@ -10,7 +10,7 @@ import { DashboardPanel } from './webview/dashboardPanel';
 import { SidebarViewProvider } from './webview/sidebarViewProvider';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-  const outputChannel = vscode.window.createOutputChannel('Antigravity Token Monitor');
+  const outputChannel = vscode.window.createOutputChannel('Antigravity TokenScope');
   const scanner = new SessionScanner();
   const calculator = new SessionUsageCalculator();
   const store = new SnapshotStore(context.globalStorageUri.fsPath);
@@ -25,15 +25,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const panel = new DashboardPanel(
     context.extensionUri,
-    () => { void service.exportNow({ force: false, refreshAfter: true }); }
+    () => { void service.exportNow({ force: false, refreshAfter: true, forceRefresh: true }); },
+    () => { void vscode.commands.executeCommand(`${EXTENSION_ID}.exportNow`); },
+    () => { void vscode.commands.executeCommand(`${EXTENSION_ID}.resetCache`); }
   );
   const statusBar = new TokenStatusBar();
   const sidebarProvider = new SidebarViewProvider(
     context.extensionUri,
-    () => { void service.exportNow({ force: false, refreshAfter: true }); },
+    () => { void service.exportNow({ force: false, refreshAfter: true, forceRefresh: true }); },
     () => { void vscode.commands.executeCommand(`${EXTENSION_ID}.openDashboard`); }
   );
 
+  let initialized = false;
   context.subscriptions.push(service, panel, statusBar, sidebarProvider, outputChannel);
 
   context.subscriptions.push(
@@ -46,6 +49,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(service.onDidChange((state) => {
     panel.update(state);
     sidebarProvider.update(state);
+    if (initialized) {
+      statusBar.update(state);
+    }
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand(`${EXTENSION_ID}.openDashboard`, async () => {
@@ -55,19 +61,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand(`${EXTENSION_ID}.refreshNow`, async () => {
-    void service.exportNow({ force: false, refreshAfter: true });
+    panel.show(service.getDashboardState());
+    await service.exportNow({ force: false, refreshAfter: true, forceRefresh: true });
     panel.show(service.getDashboardState());
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand(`${EXTENSION_ID}.exportNow`, async () => {
     const exportedCount = await service.exportNow({ force: true, refreshAfter: true });
     panel.show(service.getDashboardState());
-    void vscode.window.showInformationMessage(`Antigravity Token Monitor exported ${exportedCount} session${exportedCount === 1 ? '' : 's'}.`);
+    void vscode.window.showInformationMessage(`Antigravity TokenScope exported ${exportedCount} session${exportedCount === 1 ? '' : 's'}.`);
   }));
 
   context.subscriptions.push(vscode.commands.registerCommand(`${EXTENSION_ID}.resetCache`, async () => {
     const confirm = await vscode.window.showWarningMessage(
-      'Antigravity Token Monitor: This deletes all cached data and reprocesses everything from scratch. Do you want to continue?',
+      'Antigravity TokenScope: This deletes all cached data and reprocesses everything from scratch. Do you want to continue?',
       { modal: true },
       'Reset Cache'
     );
@@ -95,14 +102,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   try {
     await service.initialize();
-    context.subscriptions.push(service.onDidChange((state) => {
-      statusBar.update(state);
-    }));
+    initialized = true;
+    statusBar.update(service.getDashboardState());
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Failed to initialize token monitor.';
     outputChannel.appendLine(`[${new Date().toISOString()}] Activation initialize failed: ${message}`);
-    statusBar.showError(`Antigravity Token Monitor failed to initialize: ${message}`);
-    void vscode.window.showErrorMessage(`Antigravity Token Monitor failed to initialize: ${message}`);
+    statusBar.showError(`Antigravity TokenScope failed to initialize: ${message}`);
+    void vscode.window.showErrorMessage(`Antigravity TokenScope failed to initialize: ${message}`);
   }
 }
 

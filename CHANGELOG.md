@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- **Interactive Daily Trend Chart (`UsageTrendChart.svelte`)**: Added a zero-dependency SVG trend chart switching between **`7d / 30d / 90d`** windows and **`Tokens / Est. Cost / Cache Hit`** metrics with period totals, peak day, daily average, and hover readouts.
+- **Period Switcher for Token Mix**: Added **`Today / Month / 30d`** switcher in `TokenBreakdownPanel` backed by existing heatmap bins (`last30DaysUsage`).
+- **Session Deck Controls & Truncation Banner**: Added live search (label/ID), status/mode filters (`All / Active / Archived / Reported / Estimated`), sortable columns, 20-item pagination, and an explicit banner when MCP payload caps truncate the loaded session list.
+- **Model Distribution Controls**: Added **`Tokens / Cost`** sort toggle, cost share percentages, and collapsible default top-6 view in `ModelUsage`.
+- **Pipeline Controls & One-Click Export**: Wired **Force Export All** and **Reset Cache** (with inline confirmation) into `SystemStatus` for both MCP and VS Code hosts, and added pure-frontend **CSV (UTF-8 BOM) / JSON** report export buttons in `HeaderBar`.
+- **Gemini 4 Helium Support**: Mapped `MODEL_PLACEHOLDER_M557` to `gemini-4-helium` with display name and baseline pricing aligned with `gemini-4-hydrogen` (`analysis-v11-gemini4-helium`).
+
+### Fixed
+- **VS Code Light Theme & Narrow Sidebar Polish**: Added full `:root[data-theme="light"]` / `body.vscode-light` palettes to `getWebviewHtml.ts` and `getSidebarHtml.ts`, replaced hardcoded dark-mode rgba glows across components, fixed `SidebarKpi` narrow single-column breakpoint, prevented layout shift in `SidebarHeatmap`, showed full session name/ID tooltips with 15s relative-time ticks and expand caps in `SidebarSessionList`, fixed `SessionLeaderboard` column widths (`110%` -> `100%`) and `SparkBars` clipping, fixed `formatCompact` rounding boundary (`999,950` -> `1.0M`), and removed unused components (`InsightRail.svelte`, `TokenMixBar.svelte`) and dead `tokenBreakdown` derivation.
+- **Backend Reliability Hardening**: Added token-verified `PollLock.release()`, empty-lock grace window, retry cap, and `EPERM` handling; added `sessionId` path traversal validation and Windows atomic write retries in `RpcArtifactStore`; fixed Protobuf varint truncation checks, `isSafeInteger` guards, and last-one-wins field lookup in `sqliteTrajectoryReader.ts`; prevented cold-start double `exportNow` race and unsafe console JSON serialization in `src/mcp/server.ts`; fixed duplicate `onDidChange` registration and missing `forceRefresh: true` in `src/extension.ts`.
+
+### Changed
+- **GitHub Actions Node 24 Readiness**: Upgraded `actions/checkout` and `actions/setup-node` to `@v7` in `ci.yml` and `release.yml` (with `persist-credentials: false` on release checkout) and aligned `mcp-server.cjs` build target to `node22`.
+
 ## [1.2.3] - 2026-12-14
 
 ### Fixed

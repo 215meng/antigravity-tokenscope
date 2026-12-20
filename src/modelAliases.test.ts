@@ -83,9 +83,12 @@ describe('modelAliases', () => {
     expect(formatModelDisplayName('unknown')).toBe('Unknown Model');
   });
 
-  it('prevents mis-merging distinct pricing tiers (o1-pro, gpt-4o-realtime, gemini-3.1-flash-lite) and resolves M531', () => {
+  it('prevents mis-merging distinct pricing tiers (o1-pro, gpt-4o-realtime, gemini-3.1-flash-lite) and resolves M531/M557', () => {
     expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M531')).toBe('gemini-4-hydrogen');
     expect(canonicalizeModelId('MODEL_PLACEHOLDER_M531')).toBe('gemini-4-hydrogen');
+    expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M557')).toBe('gemini-4-helium');
+    expect(canonicalizeModelId('MODEL_PLACEHOLDER_M557')).toBe('gemini-4-helium');
+    expect(formatModelDisplayName('MODEL_PLACEHOLDER_M557')).toBe('Gemini 4 Helium');
     expect(canonicalizeModelId('o1-pro')).toBe('o1-pro');
     expect(canonicalizeModelId('o1-2024-12-17')).toBe('o1');
     expect(canonicalizeModelId('gpt-4o-realtime-preview')).toBe('gpt-4o-realtime-preview');

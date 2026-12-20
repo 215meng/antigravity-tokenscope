@@ -2,10 +2,28 @@
   import { onMount, onDestroy } from 'svelte';
   import type { DashboardState } from '../../types';
   import { dashboardRefreshing } from '../lib/dashboardStore';
+  import { exportDashboardCsv, exportDashboardJson } from '../lib/exporters';
   import { i18n, toggleLocale } from '../lib/i18n';
   import { vscodeApi } from '../lib/vscodeApi';
 
   export let state: DashboardState;
+
+  let exportFeedback = '';
+  let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function showFeedback(fmt: string) {
+    exportFeedback = $i18n.exportSuccess(fmt);
+    if (feedbackTimer) clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => { exportFeedback = ''; }, 2000);
+  }
+
+  function handleExportCsv() {
+    if (exportDashboardCsv(state)) showFeedback('CSV');
+  }
+
+  function handleExportJson() {
+    if (exportDashboardJson(state)) showFeedback('JSON');
+  }
 
   $: isRefreshing = $dashboardRefreshing || state.syncStatus === 'running';
   $: effectiveStatus = isRefreshing ? 'running' : state.syncStatus;
@@ -77,6 +95,10 @@
       clearInterval(intervalId);
       intervalId = null;
     }
+    if (feedbackTimer) {
+      clearTimeout(feedbackTimer);
+      feedbackTimer = null;
+    }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
@@ -111,10 +133,19 @@
         </div>
       {/if}
 
-      <div class="status-pill {effectiveStatus}">
+      <div class="status-pill {effectiveStatus}" title={state.syncStatus === 'error' ? state.syncMessage : ''}>
         <span class="status-indicator"></span>
         {isRefreshing ? $i18n.syncRunningLabel : (state.syncStatus === 'error' && state.syncMessage ? state.syncMessage : $i18n.syncIdleLabel)}
       </div>
+      {#if exportFeedback}
+        <span class="export-toast">{exportFeedback}</span>
+      {/if}
+      <button class="lang-btn" type="button" on:click={handleExportCsv} title={$i18n.exportCsv}>
+        CSV
+      </button>
+      <button class="lang-btn" type="button" on:click={handleExportJson} title={$i18n.exportJson}>
+        JSON
+      </button>
       <button class="lang-btn" type="button" on:click={toggleLocale} title={$i18n.langSwitchTitle}>
         {$i18n.langSwitchLabel}
       </button>
@@ -262,16 +293,21 @@
   }
   .status-pill.idle .status-indicator {
     background: var(--accent);
-    box-shadow: 0 0 8px rgba(94, 234, 212, 0.55);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
   }
   .status-pill.running .status-indicator {
     background: var(--warm);
-    box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--warm) 55%, transparent);
     animation: pulse 1.4s infinite;
   }
   .status-pill.error .status-indicator {
     background: var(--danger);
-    box-shadow: 0 0 8px rgba(248, 113, 113, 0.55);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--danger) 55%, transparent);
+  }
+  .export-toast {
+    font-size: 11px;
+    color: var(--accent-strong);
+    font-weight: 500;
   }
   .status-pill.error {
     color: var(--danger);

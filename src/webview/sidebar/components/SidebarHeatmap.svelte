@@ -35,10 +35,20 @@
   }
 
   let hoveredBin: ActivityHeatmapBin | null = null;
+  $: rangeStart = recentBins[0]?.date ? formatDateLabel(recentBins[0].date) : '';
+  $: rangeEnd = recentBins.length > 0 ? formatDateLabel(recentBins[recentBins.length - 1].date) : '';
 </script>
 
 <section class="mini-heatmap">
-  <h3 class="section-label">{$i18n.last30Days}</h3>
+  <div class="heatmap-head">
+    <h3 class="section-label">{$i18n.last30Days}</h3>
+    <div class="mini-legend" aria-hidden="true">
+      <span class="mini-swatch" style="background: var(--hm-0); border-color: var(--hm-border-0);"></span>
+      <span class="mini-swatch" style="background: var(--hm-3);"></span>
+      <span class="mini-swatch" style="background: var(--hm-6);"></span>
+      <span class="mini-swatch" style="background: var(--hm-9);"></span>
+    </div>
+  </div>
 
   <div class="heatmap-grid">
     {#each recentBins as bin}
@@ -48,6 +58,7 @@
         class:cell--empty={bin.totalTokens === 0}
         style="background-color: var(--hm-{level}); border-color: {level === 0 ? 'var(--hm-border-0)' : 'transparent'}"
         title="{formatDateLabel(bin.date)}: {formatCompact(bin.totalTokens)} tokens"
+        aria-label="{formatDateLabel(bin.date)}: {formatCompact(bin.totalTokens)} tokens"
         on:mouseenter={() => hoveredBin = bin}
         on:mouseleave={() => hoveredBin = null}
         on:focus={() => hoveredBin = bin}
@@ -58,16 +69,23 @@
     {/each}
   </div>
 
-  {#if hoveredBin && hoveredBin.totalTokens > 0}
-    <div class="heatmap-detail">
-      <span class="detail-date">{formatDateLabel(hoveredBin.date)}</span>
-      <span class="detail-tokens">{formatCompact(hoveredBin.totalTokens)} tokens</span>
-      {#if hoveredBin.costUsd > 0}
-        <span class="detail-cost">{formatUsd(hoveredBin.costUsd)}</span>
-      {/if}
-      <span class="detail-sessions">{$i18n.sessionsUnit(hoveredBin.sessionCount)}</span>
-    </div>
-  {/if}
+  <div class="heatmap-detail-slot">
+    {#if hoveredBin && hoveredBin.totalTokens > 0}
+      <div class="heatmap-detail">
+        <span class="detail-date">{formatDateLabel(hoveredBin.date)}</span>
+        <span class="detail-tokens">{formatCompact(hoveredBin.totalTokens)}</span>
+        {#if hoveredBin.costUsd > 0}
+          <span class="detail-cost">{formatUsd(hoveredBin.costUsd)}</span>
+        {/if}
+        <span class="detail-sessions">{$i18n.sessionsUnit(hoveredBin.sessionCount)}</span>
+      </div>
+    {:else if rangeStart && rangeEnd}
+      <div class="range-caption">
+        <span>{rangeStart}</span>
+        <span>{rangeEnd}</span>
+      </div>
+    {/if}
+  </div>
 </section>
 
 <style>
@@ -80,6 +98,23 @@
     border: 1px solid var(--line);
     border-radius: var(--radius);
     box-shadow: var(--shadow-elevated);
+  }
+  .heatmap-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .mini-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .mini-swatch {
+    width: 7px;
+    height: 7px;
+    border-radius: 1.5px;
+    border: 1px solid transparent;
   }
   .section-label {
     margin: 0;
@@ -112,14 +147,26 @@
   .cell--empty {
     border-color: var(--surface-line);
   }
+  .heatmap-detail-slot {
+    min-height: 18px;
+    display: flex;
+    align-items: center;
+  }
+  .range-caption {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    font-size: 9px;
+    color: var(--muted);
+    opacity: 0.85;
+  }
   .heatmap-detail {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--spacing-xs);
+    gap: 5px;
     align-items: baseline;
     font-size: 10px;
     color: var(--muted);
-    padding: var(--spacing-xs) 0;
     animation: detail-in 120ms ease;
   }
   .detail-date {

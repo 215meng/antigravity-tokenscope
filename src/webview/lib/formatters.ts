@@ -6,26 +6,27 @@ export function formatNumber(value: number): string {
 }
 
 export function formatCompact(value: number): string {
-  if (value === 0) return '0';
+  if (!Number.isFinite(value) || value === 0) return '0';
   const abs = Math.abs(value);
-  if (abs >= 1_000_000_000) {
+  if (abs >= 999_950_000) {
     return `${(value / 1_000_000_000).toFixed(1)}B`;
   }
-  if (abs >= 1_000_000) {
+  if (abs >= 999_950) {
     return `${(value / 1_000_000).toFixed(1)}M`;
   }
   if (abs >= 1_000) {
     return `${(value / 1_000).toFixed(1)}K`;
   }
-  return value.toString();
+  return Math.round(value).toString();
 }
 
 export function formatUsd(value: number): string {
-  if (value >= 1) {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  const safe = Number.isFinite(value) ? value : 0;
+  if (Math.abs(safe) >= 1) {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(safe);
   }
 
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(value);
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(safe);
 }
 
 export function formatDate(timestamp: number, locale: Locale = 'en'): string {

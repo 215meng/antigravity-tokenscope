@@ -30,7 +30,7 @@ export function getSidebarHtml(webview: vscode.Webview, extensionUri: vscode.Uri
         --line-strong: var(--vscode-focusBorder, rgba(171, 220, 204, 0.28));
         --edge-highlight: linear-gradient(90deg, transparent, rgba(136, 216, 176, 0.55), transparent);
         --text: var(--vscode-editor-foreground, #e8f1ed);
-        --muted: var(--color-text-secondary, var(--vscode-descriptionForeground, #93a79f));
+        --muted: var(--vscode-descriptionForeground, #93a79f);
         --accent: var(--vscode-textLink-foreground, #5eead4);
         --accent-strong: var(--vscode-textLink-activeForeground, #a7f3d0);
         --accent-emerald: #b9f48c;
@@ -67,6 +67,49 @@ export function getSidebarHtml(webview: vscode.Webview, extensionUri: vscode.Uri
         --spacing-md: 12px;
         --spacing-lg: 16px;
         --spacing-xl: 20px;
+      }
+
+      :root[data-theme="light"],
+      body.vscode-light {
+        color-scheme: light;
+        --bg: var(--vscode-sideBar-background, var(--vscode-editor-background, #f4f7f6));
+        --bg-elevated: var(--vscode-editorWidget-background, rgba(255, 255, 255, 0.94));
+        --panel: var(--vscode-sideBar-background, #ffffff);
+        --surface-base: var(--bg);
+        --surface-glass: color-mix(in srgb, var(--bg-elevated) 88%, #ffffff 12%);
+        --surface-elevated: #ffffff;
+        --popover-bg: #ffffff;
+        --panel-deep: #eaf0ee;
+        --line: var(--vscode-widget-border, rgba(15, 23, 42, 0.12));
+        --line-hover: rgba(13, 148, 136, 0.42);
+        --line-strong: var(--vscode-focusBorder, rgba(15, 23, 42, 0.22));
+        --edge-highlight: linear-gradient(90deg, transparent, rgba(13, 148, 136, 0.42), transparent);
+        --text: var(--vscode-editor-foreground, #0f172a);
+        --muted: var(--vscode-descriptionForeground, #475569);
+        --accent: #0f766e;
+        --accent-strong: #115e59;
+        --accent-emerald: #15803d;
+        --accent-cache: #2563eb;
+        --warm: #b45309;
+        --danger: #b91c1c;
+        --focus: #0284c7;
+        --surface-line: rgba(15, 23, 42, 0.08);
+        --surface-subtle: rgba(15, 23, 42, 0.035);
+        --track-bg: rgba(15, 23, 42, 0.08);
+        --bar-neutral: rgba(15, 23, 42, 0.28);
+        --shadow-elevated: 0 4px 16px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+        --hm-0: rgba(15, 23, 42, 0.05);
+        --hm-border-0: rgba(15, 23, 42, 0.1);
+        --hm-1: #dff3fc;
+        --hm-2: #c0e6f8;
+        --hm-3: #9dd6f2;
+        --hm-4: #78c4ea;
+        --hm-5: #52b1e0;
+        --hm-6: #2e9ed4;
+        --hm-7: #1c88be;
+        --hm-8: #1471a1;
+        --hm-9: #0f5c85;
+        --hm-10: #0a4668;
       }
 
       * { box-sizing: border-box; }

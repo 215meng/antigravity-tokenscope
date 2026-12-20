@@ -21,11 +21,23 @@ const DASHBOARD_URI = 'ui://token-monitor/dashboard.html';
 const SIDEBAR_URI = 'ui://token-monitor/sidebar.html';
 const MCP_APP_MIME_TYPE = 'text/html;profile=mcp-app';
 
+function safeFormatLogArg(item: unknown): string {
+  if (typeof item === 'string') {
+    return item;
+  }
+  if (item instanceof Error) {
+    return item.stack ?? item.message;
+  }
+  try {
+    return JSON.stringify(item, (_key, value) => (typeof value === 'bigint' ? value.toString() : value));
+  } catch {
+    return String(item);
+  }
+}
+
 function redirectConsoleToStderr(): void {
   const writeStderr = (level: string, args: unknown[]) => {
-    const text = args
-      .map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
-      .join(' ');
+    const text = args.map((item) => safeFormatLogArg(item)).join(' ');
     process.stderr.write(`[${level}] ${text}\n`);
   };
   console.log = (...args: unknown[]) => writeStderr('LOG', args);
@@ -55,6 +67,15 @@ function createStderrLogger(): MonitorLogger {
   };
 }
 
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 async function readUiHtml(envVarName: string, defaultFileName: string, title: string): Promise<string> {
   const customPath = process.env[envVarName]?.trim();
   const candidates = customPath
@@ -72,7 +93,8 @@ async function readUiHtml(envVarName: string, defaultFileName: string, title: st
     }
   }
 
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;padding:24px;"><h2>${title}</h2><p>UI bundle (${defaultFileName}) has not been built yet. Run <code>npm run build:plugin</code>.</p></body></html>`;
+  const safeTitle = escapeHtmlText(title);
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${safeTitle}</title></head><body style="font-family:system-ui,sans-serif;padding:24px;"><h2>${safeTitle}</h2><p>UI bundle (${defaultFileName}) has not been built yet. Run <code>npm run build:plugin</code>.</p></body></html>`;
 }
 
 export async function startMcpServer(): Promise<void> {
@@ -95,24 +117,30 @@ export async function startMcpServer(): Promise<void> {
   );
 
   // Load persisted snapshot state quickly without blocking MCP stdio handshake or first UI render on 500+ session scans.
+  let backgroundSyncInFlight = false;
+  const triggerBackgroundSync = (coldStart: boolean): void => {
+    if (backgroundSyncInFlight) {
+      return;
+    }
+    backgroundSyncInFlight = true;
+    const task = coldStart
+      ? service.refresh({ skipExport: true, force: true }).then(() => service.exportNow({ force: false, refreshAfter: true }))
+      : service.exportNow({ force: false, refreshAfter: true });
+    void task
+      .catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`[TokenMonitorMCP] ${coldStart ? 'Cold-start' : 'Background'} sync failed: ${message}\n`);
+      })
+      .finally(() => {
+        backgroundSyncInFlight = false;
+      });
+  };
+
   const initPromise = service
     .initialize({ skipInitialSync: true })
     .then(() => {
       const current = service.getDashboardState();
-      if (current.sessions.length === 0) {
-        void service
-          .refresh({ skipExport: true, force: true })
-          .then(() => service.exportNow({ force: false, refreshAfter: true }))
-          .catch((error) => {
-            const message = error instanceof Error ? error.message : String(error);
-            process.stderr.write(`[TokenMonitorMCP] Cold-start sync failed: ${message}\n`);
-          });
-      } else {
-        void service.exportNow({ force: false, refreshAfter: true }).catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          process.stderr.write(`[TokenMonitorMCP] Background sync failed: ${message}\n`);
-        });
-      }
+      triggerBackgroundSync(current.sessions.length === 0);
     })
     .catch((error) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -122,7 +150,7 @@ export async function startMcpServer(): Promise<void> {
   const server = new Server(
     {
       name: 'antigravity-token-monitor',
-      version: '1.2.3'
+      version: '1.3.0'
     },
     {
       capabilities: {
@@ -335,15 +363,13 @@ export async function startMcpServer(): Promise<void> {
     ) {
       const current = service.getDashboardState();
       if (
+        !backgroundSyncInFlight &&
         current.syncStatus === 'idle' &&
         current.exportStatus.status === 'idle' &&
         current.sessions.length === 0 &&
         !current.lastPollAt
       ) {
-        void service.exportNow({ force: false, refreshAfter: true }).catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          process.stderr.write(`[TokenMonitorMCP] Deferred background sync failed: ${message}\n`);
-        });
+        triggerBackgroundSync(false);
       }
     }
     return dispatchMcpToolCall(

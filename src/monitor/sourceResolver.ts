@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { RpcArtifactManifest, SessionParsePlan, SessionScanCandidate } from '../types';
 import { RpcArtifactStore } from '../storage/rpcArtifactStore';
 
-export const ANALYSIS_SIGNATURE_VERSION = 'analysis-v10-canonical-pricing';
+export const ANALYSIS_SIGNATURE_VERSION = 'analysis-v11-gemini4-helium';
 
 export async function resolveParsePlan(
   candidate: SessionScanCandidate,

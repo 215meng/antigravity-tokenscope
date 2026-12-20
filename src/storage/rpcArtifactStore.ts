@@ -109,7 +109,7 @@ export class RpcArtifactStore {
       count = entries.filter((e) => e.isDirectory()).length;
       await fs.rm(cacheRoot, { recursive: true, force: true });
     } catch {
-      // 캐시 폴더가 없으면 무시
+      // Ignore if cache folder does not exist yet
     }
     return count;
   }
@@ -119,7 +119,16 @@ export class RpcArtifactStore {
   }
 
   private getSessionDir(sessionId: string): string {
-    return path.join(this.getCacheRoot(), sessionId);
+    if (!sessionId || typeof sessionId !== 'string' || sessionId.includes('\0') || sessionId.includes('/') || sessionId.includes('\\') || sessionId === '.' || sessionId === '..') {
+      throw new Error(`Invalid sessionId for RPC artifact cache: ${String(sessionId)}`);
+    }
+    const cacheRoot = path.resolve(this.getCacheRoot());
+    const resolved = path.resolve(cacheRoot, sessionId);
+    const rel = path.relative(cacheRoot, resolved);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error(`Session path escapes RPC artifact cache root: ${sessionId}`);
+    }
+    return resolved;
   }
 
   private getManifestPath(sessionId: string): string {
@@ -143,10 +152,34 @@ function toJsonl(records: unknown[]): string {
   return `${records.map((record) => JSON.stringify(record)).join('\n')}\n`;
 }
 
+function isRetryableRenameError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES';
+}
+
 async function writeAtomic(filePath: string, content: string): Promise<void> {
-  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  const nonce = Math.random().toString(36).slice(2, 8);
+  const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${nonce}`;
   await fs.writeFile(tempPath, content, 'utf8');
-  await fs.rename(tempPath, filePath);
+
+  const retryDelaysMs = [30, 80, 150];
+  try {
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      try {
+        await fs.rename(tempPath, filePath);
+        return;
+      } catch (error) {
+        if (attempt < retryDelaysMs.length && isRetryableRenameError(error)) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+          continue;
+        }
+        throw error;
+      }
+    }
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 async function removeIfExists(filePath: string): Promise<void> {

@@ -244,16 +244,21 @@ function extractStepIndices(topFields: ProtoField[]): number[] {
       while (offset < limit) {
         let val = 0n;
         let shift = 0n;
+        let terminated = false;
         while (offset < limit) {
           const b = field.sub[offset++];
           val |= BigInt(b & 0x7f) << shift;
           if ((b & 0x80) === 0) {
+            terminated = true;
             break;
           }
           shift += 7n;
           if (shift > 63n) {
             return indices;
           }
+        }
+        if (!terminated) {
+          break;
         }
         const num = Number(val);
         if (Number.isSafeInteger(num)) {
@@ -292,30 +297,42 @@ function formatEnumPlaceholder(enumValue: number | undefined): string | undefine
 }
 
 function findVarint(fields: ProtoField[], fieldNo: number): number | undefined {
-  return fields.find((f) => f.fieldNo === fieldNo && f.wireType === 0)?.val;
+  for (let i = fields.length - 1; i >= 0; i -= 1) {
+    const f = fields[i];
+    if (f.fieldNo === fieldNo && f.wireType === 0) {
+      return f.val;
+    }
+  }
+  return undefined;
 }
 
 function findUtf8String(fields: ProtoField[], fieldNo: number): string | undefined {
-  const sub = fields.find((f) => f.fieldNo === fieldNo && f.wireType === 2)?.sub;
-  if (!sub || sub.length === 0) {
-    return undefined;
+  for (let i = fields.length - 1; i >= 0; i -= 1) {
+    const f = fields[i];
+    if (f.fieldNo === fieldNo && f.wireType === 2 && f.sub && f.sub.length > 0) {
+      const text = f.sub.toString('utf8').trim();
+      return text.length > 0 ? text : undefined;
+    }
   }
-  const text = sub.toString('utf8').trim();
-  return text.length > 0 ? text : undefined;
+  return undefined;
 }
+
+const MAX_PROTO_FIELDS = 100_000;
 
 function decodeProto(buffer: Buffer): ProtoField[] {
   let offset = 0;
   const fields: ProtoField[] = [];
   const limit = buffer.length;
 
-  while (offset < limit) {
+  while (offset < limit && fields.length < MAX_PROTO_FIELDS) {
     let tag = 0n;
     let shift = 0n;
+    let tagTerminated = false;
     while (offset < limit) {
       const b = buffer[offset++];
       tag |= BigInt(b & 0x7f) << shift;
       if ((b & 0x80) === 0) {
+        tagTerminated = true;
         break;
       }
       shift += 7n;
@@ -323,20 +340,25 @@ function decodeProto(buffer: Buffer): ProtoField[] {
         return fields;
       }
     }
+    if (!tagTerminated) {
+      break;
+    }
 
     const fieldNo = Number(tag >> 3n);
     const wireType = Number(tag & 0x7n);
-    if (fieldNo <= 0) {
+    if (fieldNo <= 0 || !Number.isSafeInteger(fieldNo)) {
       break;
     }
 
     if (wireType === 0) {
       let val = 0n;
       let s = 0n;
+      let valTerminated = false;
       while (offset < limit) {
         const b = buffer[offset++];
         val |= BigInt(b & 0x7f) << s;
         if ((b & 0x80) === 0) {
+          valTerminated = true;
           break;
         }
         s += 7n;
@@ -344,20 +366,31 @@ function decodeProto(buffer: Buffer): ProtoField[] {
           return fields;
         }
       }
-      fields.push({ fieldNo, wireType, val: Number(val) });
+      if (!valTerminated) {
+        break;
+      }
+      const numVal = Number(val);
+      if (Number.isSafeInteger(numVal)) {
+        fields.push({ fieldNo, wireType, val: numVal });
+      }
     } else if (wireType === 2) {
       let len = 0n;
       let s = 0n;
+      let lenTerminated = false;
       while (offset < limit) {
         const b = buffer[offset++];
         len |= BigInt(b & 0x7f) << s;
         if ((b & 0x80) === 0) {
+          lenTerminated = true;
           break;
         }
         s += 7n;
         if (s > 35n) {
           return fields;
         }
+      }
+      if (!lenTerminated) {
+        break;
       }
       const byteLen = Number(len);
       if (!Number.isSafeInteger(byteLen) || byteLen < 0 || offset + byteLen > limit) {

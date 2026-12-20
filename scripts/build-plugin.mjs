@@ -325,7 +325,7 @@ async function run() {
     outfile: path.join(binDir, 'mcp-server.cjs'),
     bundle: true,
     platform: 'node',
-    target: ['node20'],
+    target: ['node22'],
     format: 'cjs',
     sourcemap: isDev,
     external: ['node:sqlite']

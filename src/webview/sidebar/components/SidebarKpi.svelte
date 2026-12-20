@@ -136,13 +136,13 @@
     font-size: 20px;
     font-weight: 500;
     color: var(--accent);
-    text-shadow: 0 0 18px rgba(94, 234, 212, 0.16);
+    text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 18%, transparent);
   }
   .kpi-value.highlight-month {
     font-size: 20px;
     font-weight: 500;
     color: var(--accent-strong);
-    text-shadow: 0 0 18px rgba(167, 243, 208, 0.16);
+    text-shadow: 0 0 18px color-mix(in srgb, var(--accent-strong) 18%, transparent);
   }
   .kpi-label {
     font-size: 10px;
@@ -195,5 +195,11 @@
     color: var(--muted);
     text-align: center;
     padding: 2px var(--spacing-xs) 0;
+  }
+
+  @media (max-width: 260px) {
+    .dual-focal-grid {
+      grid-template-columns: 1fr;
+    }
   }
 </style>

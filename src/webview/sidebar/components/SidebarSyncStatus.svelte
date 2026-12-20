@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
   import type { DashboardState } from '../../../types';
   import { dashboardRefreshing } from '../../lib/dashboardStore';
   import { formatRelative } from '../../lib/formatters';
@@ -6,6 +7,15 @@
 
   type InsightsState = DashboardState;
   export let state: InsightsState;
+
+  let nowMs = Date.now();
+  let clockTimer: ReturnType<typeof setInterval> | null = null;
+  onMount(() => {
+    clockTimer = setInterval(() => { nowMs = Date.now(); }, 15_000);
+  });
+  onDestroy(() => {
+    if (clockTimer !== null) clearInterval(clockTimer);
+  });
 
   $: isSyncRunning = $dashboardRefreshing || state.syncStatus === 'running';
   $: syncIcon = isSyncRunning ? '↻' : state.syncStatus === 'error' ? '⚠' : '✓';
@@ -25,7 +35,7 @@
         {#if isSyncRunning}
           {$i18n.syncingText}
         {:else if state.lastPollAt}
-          {formatRelative(state.lastPollAt, Date.now(), $locale)}
+          {formatRelative(state.lastPollAt, nowMs, $locale)}
         {:else}
           {$i18n.notStarted}
         {/if}
@@ -42,7 +52,7 @@
           {#if state.exportStatus.status === 'running'}
             {$i18n.exportingText}
           {:else if state.exportStatus.lastExportAt}
-            {formatRelative(state.exportStatus.lastExportAt, Date.now(), $locale)}
+            {formatRelative(state.exportStatus.lastExportAt, nowMs, $locale)}
           {:else}
             {$i18n.idleText}
           {/if}
