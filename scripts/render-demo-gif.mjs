@@ -247,8 +247,8 @@ function buildStageHtml() {
     height: ${VIEW_HEIGHT}px;
     overflow: hidden;
     background: #04080c;
-    color: #e2f1ec;
-    font-family: "Segoe UI", "Inter", system-ui, sans-serif;
+    color: #1e293b;
+    font-family: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   }
   .stage {
     position: relative;
@@ -256,69 +256,95 @@ function buildStageHtml() {
     height: ${VIEW_HEIGHT}px;
     overflow: hidden;
     background:
-      radial-gradient(ellipse 75% 55% at 22% 0%, rgba(56, 189, 248, 0.14), transparent 60%),
-      radial-gradient(ellipse 65% 50% at 88% 95%, rgba(94, 234, 212, 0.12), transparent 60%),
-      #04080c;
+      radial-gradient(ellipse 68% 50% at 12% 4%, rgba(186, 230, 253, 0.72), transparent 62%),
+      radial-gradient(ellipse 58% 46% at 92% 10%, rgba(224, 231, 255, 0.68), transparent 60%),
+      radial-gradient(ellipse 52% 46% at 50% 96%, rgba(204, 251, 241, 0.42), transparent 64%),
+      linear-gradient(155deg, #f1f5fa 0%, #fafcfe 100%);
+    transition: background 0.45s ease;
+  }
+  .stage.theme-dark {
+    background:
+      radial-gradient(ellipse 68% 50% at 12% 4%, rgba(125, 211, 252, 0.14), transparent 62%),
+      radial-gradient(ellipse 58% 46% at 92% 10%, rgba(165, 180, 252, 0.13), transparent 60%),
+      linear-gradient(155deg, #0b111c 0%, #111a28 100%);
   }
   .grid-overlay {
     position: absolute;
     inset: 0;
-    background-image:
-      linear-gradient(rgba(94, 234, 212, 0.045) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(94, 234, 212, 0.045) 1px, transparent 1px);
-    background-size: 32px 32px;
+    background-image: radial-gradient(rgba(100, 128, 164, 0.18) 1px, transparent 1px);
+    background-size: 22px 22px;
     pointer-events: none;
+  }
+  .stage.theme-dark .grid-overlay {
+    background-image: radial-gradient(rgba(186, 214, 245, 0.13) 1px, transparent 1px);
   }
   .hud-topbar {
     position: relative;
     z-index: 20;
-    height: 40px;
+    height: 38px;
     padding: 0 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid rgba(94, 234, 212, 0.18);
-    background: rgba(6, 12, 17, 0.88);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(255, 255, 255, 0.62);
+    backdrop-filter: blur(18px);
+    transition: background 0.35s ease, border-color 0.35s ease;
+  }
+  .stage.theme-dark .hud-topbar {
+    border-bottom-color: rgba(203, 224, 255, 0.12);
+    background: rgba(15, 23, 38, 0.72);
   }
   .hud-left {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-family: "Consolas", monospace;
+    gap: 9px;
+    font-family: "JetBrains Mono Variable", Consolas, monospace;
     font-size: 11px;
-    letter-spacing: 0.12em;
-    color: #5eead4;
-    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #0369a1;
+    font-weight: 600;
   }
-  .hud-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #38bdf8;
-    box-shadow: 0 0 10px #38bdf8;
-  }
-  .hud-scene {
-    font-family: "Consolas", monospace;
-    font-size: 11px;
-    letter-spacing: 0.1em;
-    padding: 3px 12px;
-    border-radius: 999px;
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    background: rgba(56, 189, 248, 0.1);
+  .stage.theme-dark .hud-left {
     color: #bae6fd;
   }
-  .hud-right {
-    font-family: "Consolas", monospace;
+  .hud-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #38bdf8;
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+  }
+  .hud-scene {
+    font-family: "JetBrains Mono Variable", Consolas, monospace;
     font-size: 10.5px;
     letter-spacing: 0.08em;
-    color: #7dd3fc;
-    opacity: 0.85;
+    padding: 3px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    background: rgba(255, 255, 255, 0.78);
+    color: #1e293b;
+    font-weight: 600;
+  }
+  .stage.theme-dark .hud-scene {
+    border-color: rgba(186, 224, 255, 0.24);
+    background: rgba(24, 34, 52, 0.78);
+    color: #e2e8f0;
+  }
+  .hud-right {
+    font-family: "JetBrains Mono Variable", Consolas, monospace;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    color: #64748b;
+  }
+  .stage.theme-dark .hud-right {
+    color: #94a3b8;
   }
   .viewport-area {
     position: relative;
     z-index: 10;
     width: ${VIEW_WIDTH}px;
-    height: ${VIEW_HEIGHT - 68}px;
+    height: ${VIEW_HEIGHT - 64}px;
     padding: 12px 18px;
     display: flex;
     gap: 14px;
@@ -327,18 +353,24 @@ function buildStageHtml() {
   .frame-shell {
     position: relative;
     border-radius: 14px;
-    border: 1px solid rgba(94, 234, 212, 0.24);
-    background: #0b1012;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(244, 248, 252, 0.92);
     box-shadow:
-      0 18px 50px rgba(0, 0, 0, 0.65),
-      0 0 28px rgba(56, 189, 248, 0.12),
-      inset 0 1px 0 rgba(167, 243, 208, 0.18);
+      0 18px 46px rgba(100, 116, 139, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.92);
     overflow: hidden;
-    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background 0.35s ease, border-color 0.35s ease;
+  }
+  .stage.theme-dark .frame-shell {
+    border-color: rgba(203, 224, 255, 0.16);
+    background: #0d131f;
+    box-shadow:
+      0 20px 52px rgba(3, 8, 18, 0.55),
+      inset 0 1px 0 rgba(214, 232, 255, 0.14);
   }
   .dash-shell {
     width: 1244px;
-    height: 628px;
+    height: 632px;
     flex-shrink: 0;
   }
   .stage.dual-pane .dash-shell {
@@ -346,7 +378,7 @@ function buildStageHtml() {
   }
   .side-shell {
     width: 0;
-    height: 628px;
+    height: 632px;
     opacity: 0;
     flex-shrink: 0;
     transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
@@ -358,42 +390,50 @@ function buildStageHtml() {
   iframe {
     border: none;
     display: block;
-    background: #0b1012;
+    background: transparent;
   }
   #dashFrame {
     width: 1460px;
-    height: 740px;
+    height: 742px;
     transform-origin: top left;
     transform: scale(0.852);
     transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .stage.dual-pane #dashFrame {
     width: 1180px;
-    height: 818px;
+    height: 822px;
     transform: scale(0.768);
   }
   #sideFrame {
     width: 344px;
-    height: 668px;
+    height: 672px;
     transform-origin: top left;
     transform: scale(0.94);
   }
   .hud-bottom {
     position: relative;
     z-index: 20;
-    height: 28px;
+    height: 26px;
     padding: 0 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-family: "Consolas", monospace;
-    font-size: 10px;
-    letter-spacing: 0.08em;
+    font-family: "JetBrains Mono Variable", Consolas, monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
     color: #64748b;
-    border-top: 1px solid rgba(94, 234, 212, 0.12);
-    background: rgba(5, 10, 14, 0.92);
+    border-top: 1px solid rgba(148, 163, 184, 0.2);
+    background: rgba(255, 255, 255, 0.65);
+    backdrop-filter: blur(14px);
+    transition: background 0.35s ease, border-color 0.35s ease;
   }
-  .hud-bottom strong { color: #5eead4; font-weight: 600; }
+  .stage.theme-dark .hud-bottom {
+    color: #94a3b8;
+    border-top-color: rgba(203, 224, 255, 0.1);
+    background: rgba(13, 19, 31, 0.78);
+  }
+  .hud-bottom strong { color: #0284c7; font-weight: 600; }
+  .stage.theme-dark .hud-bottom strong { color: #7dd3fc; }
   .scan-line {
     position: absolute;
     left: 0;
@@ -402,18 +442,18 @@ function buildStageHtml() {
     top: -10px;
     z-index: 35;
     pointer-events: none;
-    background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.85), rgba(94, 234, 212, 0.95), transparent);
-    box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+    background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.65), rgba(129, 140, 248, 0.75), transparent);
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
     opacity: 0;
   }
   .cursor-ring {
     position: fixed;
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
-    border: 2px solid #5eead4;
-    background: rgba(56, 189, 248, 0.22);
-    box-shadow: 0 0 16px rgba(94, 234, 212, 0.75);
+    border: 2px solid #0284c7;
+    background: rgba(56, 189, 248, 0.18);
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
     transform: translate(-50%, -50%) scale(1);
     z-index: 9999;
     pointer-events: none;
@@ -422,7 +462,7 @@ function buildStageHtml() {
   }
   .cursor-ring.clicking {
     transform: translate(-50%, -50%) scale(0.7);
-    background: rgba(94, 234, 212, 0.65);
+    background: rgba(56, 189, 248, 0.45);
   }
 </style>
 </head>
@@ -433,10 +473,10 @@ function buildStageHtml() {
     <header class="hud-topbar">
       <div class="hud-left">
         <span class="hud-dot"></span>
-        <span>ANTIGRAVITY TOKENSCOPE // NATIVE MCP APP</span>
+        <span>ANTIGRAVITY TOKENSCOPE v1.4.0</span>
       </div>
-      <div id="hudScene" class="hud-scene">01 // OPTICAL TELEMETRY</div>
-      <div class="hud-right">ZERO-INTRUSION · 4-LAYER INCREMENTAL · ZH / EN</div>
+      <div id="hudScene" class="hud-scene">01 // FROSTED TELEMETRY</div>
+      <div class="hud-right">ZERO-INTRUSION · INTER + JETBRAINS MONO · ZH / EN</div>
     </header>
     <main class="viewport-area">
       <div class="frame-shell dash-shell">
@@ -447,8 +487,8 @@ function buildStageHtml() {
       </div>
     </main>
     <footer class="hud-bottom">
-      <span><strong>ENGINE</strong> 783 SESSIONS · 0.007ms WARM READ · 101ms DELTA DEDUP</span>
-      <span><strong>PROTOCOL</strong> SEP-1865 MCP APP · LOCALHOST ONLY · MIT</span>
+      <span><strong>ENGINE</strong> ZERO DOUBLE-COUNTING · INCREMENTAL DEDUP · CSV/JSON EXPORT</span>
+      <span><strong>PROTOCOL</strong> SEP-1865 MCP APP · 100% LOCAL · MIT</span>
     </footer>
     <div id="cursorRing" class="cursor-ring"></div>
   </div>
@@ -471,7 +511,7 @@ function buildStageHtml() {
             protocolVersion: '2026-01-26',
             hostInfo: { name: 'Antigravity', version: '2.0.0' },
             hostCapabilities: { serverTools: {} },
-            hostContext: { theme: 'dark' }
+            hostContext: { theme: 'light' }
           }
         }, '*');
         return;
@@ -481,7 +521,7 @@ function buildStageHtml() {
         target.postMessage({
           jsonrpc: '2.0',
           method: 'ui/notifications/host-context-changed',
-          params: { theme: 'dark' }
+          params: { theme: 'light' }
         }, '*');
         target.postMessage({
           jsonrpc: '2.0',
@@ -533,6 +573,21 @@ function buildStageHtml() {
         if (dualPane) stage.classList.add('dual-pane');
         else stage.classList.remove('dual-pane');
       },
+      setTheme(theme) {
+        const stage = document.getElementById('stage');
+        if (theme === 'dark') stage.classList.add('theme-dark');
+        else stage.classList.remove('theme-dark');
+        for (const id of ['dashFrame', 'sideFrame']) {
+          const win = document.getElementById(id)?.contentWindow;
+          if (win) {
+            win.postMessage({
+              jsonrpc: '2.0',
+              method: 'ui/notifications/host-context-changed',
+              params: { theme }
+            }, '*');
+          }
+        }
+      },
       setScanY(y, opacity) {
         const line = document.getElementById('scanLine');
         line.style.top = y + 'px';
@@ -577,10 +632,10 @@ function buildStageHtml() {
         el.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
         return true;
       },
-      clickDash(selector) {
+      clickDash(selector, nth = 0) {
         const frame = document.getElementById('dashFrame');
         const doc = frame.contentDocument;
-        const el = doc && doc.querySelector(selector);
+        const el = doc && doc.querySelectorAll(selector)[nth];
         if (!el) return false;
         el.click();
         return true;
@@ -807,81 +862,76 @@ async function run() {
       frameIndex += 1;
     };
 
-    // Scene 1 (0 - 22): Optical Telemetry Intro with laser scan sweep
-    await cdp.evalJs(`window.__demoApi.setScene('01 // OPTICAL TELEMETRY', false)`);
-    for (let f = 0; f < 22; f++) {
-      const y = -8 + (f / 18) * (VIEW_HEIGHT + 24);
-      const opacity = f < 18 ? 0.9 : 0;
+    // Scene 1 (0 - 20): B++ Light Frosted Telemetry Intro with subtle light sweep
+    await cdp.evalJs(`window.__demoApi.setTheme('light'); window.__demoApi.setScene('01 // FROSTED TELEMETRY · LIGHT', false)`);
+    for (let f = 0; f < 20; f++) {
+      const y = -8 + (f / 16) * (VIEW_HEIGHT + 24);
+      const opacity = f < 16 ? 0.85 : 0;
       await cdp.evalJs(`window.__demoApi.setScanY(${y.toFixed(1)}, ${opacity})`);
-      await captureFrame(f === 19);
+      await captureFrame(f === 18);
       await sleep(30);
     }
 
-    // Scene 2 (22 - 50): 10-Step Progressive Heatmap Popover Inspection
-    await cdp.evalJs(`window.__demoApi.setScene('02 // 10-STEP HEATMAP', false)`);
-    const cell1 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.heatmap-cell', 145)`);
-    const cell2 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.heatmap-cell', 178)`);
-    for (let f = 0; f < 28; f++) {
-      if (f < 8 && cell1) {
-        const t = (f + 1) / 8;
-        const cx = 320 + (cell1.x - 320) * t;
-        const cy = 220 + (cell1.y - 220) * t;
-        await cdp.evalJs(`window.__demoApi.setCursor(${cx.toFixed(1)}, ${cy.toFixed(1)}, true, false)`);
-        if (f === 7) await cdp.evalJs(`window.__demoApi.triggerDashHover('.heatmap-cell', 145)`);
-      } else if (f >= 8 && f < 16) {
-        await captureFrame();
-        await sleep(30);
-        continue;
-      } else if (f === 16 && cell2) {
-        await cdp.evalJs(`window.__demoApi.triggerDashLeave('.heatmap-cell', 145)`);
-        await cdp.evalJs(`window.__demoApi.setCursor(${cell2.x.toFixed(1)}, ${cell2.y.toFixed(1)}, true, false)`);
-        await cdp.evalJs(`window.__demoApi.triggerDashHover('.heatmap-cell', 178)`);
-      } else if (f === 27) {
-        await cdp.evalJs(`window.__demoApi.triggerDashLeave('.heatmap-cell', 178)`);
-      }
-      await captureFrame();
-      await sleep(35);
-    }
-
-    // Scene 3 (50 - 74): Instant Bilingual Switch (ZH -> EN -> ZH)
-    await cdp.evalJs(`window.__demoApi.setScene('03 // BILINGUAL ZH / EN', false)`);
-    const langPos = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.lang-btn', 0)`);
+    // Scene 2 (20 - 44): Smooth Trend Crosshair & Heatmap Inspection
+    await cdp.evalJs(`window.__demoApi.setScene('02 // TREND RETICLE & HEATMAP', false)`);
+    const cell1 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.trend-svg rect[role="button"]', 21)`);
+    const cell2 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.heatmap-cell', 145)`);
     for (let f = 0; f < 24; f++) {
-      if (f === 4 && langPos) {
-        await cdp.evalJs(`window.__demoApi.setCursor(${langPos.x.toFixed(1)}, ${langPos.y.toFixed(1)}, true, true)`);
-      } else if (f === 6 && langPos) {
-        await cdp.evalJs(`window.__demoApi.clickDash('.lang-btn')`);
-        await cdp.evalJs(`window.__demoApi.setCursor(${langPos.x.toFixed(1)}, ${langPos.y.toFixed(1)}, true, false)`);
-      } else if (f === 19) {
-        await cdp.evalJs(`window.__demoApi.setCursor(${langPos.x.toFixed(1)}, ${langPos.y.toFixed(1)}, true, true)`);
-      } else if (f === 21) {
-        await cdp.evalJs(`window.__demoApi.clickDash('.lang-btn')`);
-        await cdp.evalJs(`window.__demoApi.setCursor(${langPos.x.toFixed(1)}, ${langPos.y.toFixed(1)}, true, false)`);
+      if (f === 2 && cell1) {
+        await cdp.evalJs(`window.__demoApi.setCursor(${cell1.x.toFixed(1)}, ${cell1.y.toFixed(1)}, true, false)`);
+        await cdp.evalJs(`window.__demoApi.triggerDashHover('.trend-svg rect[role="button"]', 21)`);
+      } else if (f === 12 && cell2) {
+        await cdp.evalJs(`window.__demoApi.triggerDashLeave('.trend-svg rect[role="button"]', 21)`);
+        await cdp.evalJs(`window.__demoApi.setCursor(${cell2.x.toFixed(1)}, ${cell2.y.toFixed(1)}, true, false)`);
+        await cdp.evalJs(`window.__demoApi.triggerDashHover('.heatmap-cell', 145)`);
+      } else if (f === 23) {
+        await cdp.evalJs(`window.__demoApi.triggerDashLeave('.heatmap-cell', 145)`);
       }
       await captureFrame();
       await sleep(35);
     }
 
-    // Scene 4 (74 - 92): Manual Incremental Refresh & Live Delta Update
-    await cdp.evalJs(`window.__demoApi.setScene('04 // INCREMENTAL SYNC', false)`);
-    const refreshPos = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.button', 0)`);
-    for (let f = 0; f < 18; f++) {
-      if (f === 3 && refreshPos) {
-        await cdp.evalJs(`window.__demoApi.setCursor(${refreshPos.x.toFixed(1)}, ${refreshPos.y.toFixed(1)}, true, true)`);
-      } else if (f === 5 && refreshPos) {
-        await cdp.evalJs(`window.__demoApi.clickDash('.button')`);
-        await cdp.evalJs(`window.__demoApi.setCursor(${refreshPos.x.toFixed(1)}, ${refreshPos.y.toFixed(1)}, true, false)`);
+    // Scene 3 (44 - 66): Streamlined 3-Tab Architecture (Sessions Tab -> Overview)
+    await cdp.evalJs(`window.__demoApi.setScene('03 // SESSIONS TAB & FILTERS', false)`);
+    const sessionsTabPos = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.tab-pill', 1)`);
+    const overviewTabPos = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.tab-pill', 0)`);
+    for (let f = 0; f < 22; f++) {
+      if (f === 2 && sessionsTabPos) {
+        await cdp.evalJs(`window.__demoApi.setCursor(${sessionsTabPos.x.toFixed(1)}, ${sessionsTabPos.y.toFixed(1)}, true, true)`);
+      } else if (f === 4 && sessionsTabPos) {
+        await cdp.evalJs(`window.__demoApi.clickDash('.tab-pill', 1)`);
+        await cdp.evalJs(`window.__demoApi.setCursor(${sessionsTabPos.x.toFixed(1)}, ${sessionsTabPos.y.toFixed(1)}, true, false)`);
+      } else if (f === 17 && overviewTabPos) {
+        await cdp.evalJs(`window.__demoApi.setCursor(${overviewTabPos.x.toFixed(1)}, ${overviewTabPos.y.toFixed(1)}, true, true)`);
+      } else if (f === 19 && overviewTabPos) {
+        await cdp.evalJs(`window.__demoApi.clickDash('.tab-pill', 0)`);
+        await cdp.evalJs(`window.__demoApi.setCursor(${overviewTabPos.x.toFixed(1)}, ${overviewTabPos.y.toFixed(1)}, true, false)`);
+      }
+      await captureFrame();
+      await sleep(35);
+    }
+
+    // Scene 4 (66 - 88): Instant Bilingual Switch (ZH -> EN) & Cool Mist Dark Theme
+    await cdp.evalJs(`window.__demoApi.setScene('04 // DARK FROST THEME · EN', false)`);
+    const langPos = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.chip-btn', 2)`);
+    for (let f = 0; f < 22; f++) {
+      if (f === 3 && langPos) {
+        await cdp.evalJs(`window.__demoApi.setCursor(${langPos.x.toFixed(1)}, ${langPos.y.toFixed(1)}, true, true)`);
+      } else if (f === 5 && langPos) {
+        await cdp.evalJs(`window.__demoApi.clickDash('.chip-btn', 2)`);
+        await cdp.evalJs(`window.__demoApi.setTheme('dark')`);
+        await cdp.evalJs(`window.__demoApi.setCursor(${langPos.x.toFixed(1)}, ${langPos.y.toFixed(1)}, true, false)`);
       } else if (f === 14) {
         await cdp.evalJs(`window.__demoApi.setCursor(0, 0, false, false)`);
       }
       await captureFrame();
-      await sleep(75);
+      await sleep(40);
     }
 
-    // Scene 5 (92 - 114): Dual-Pane Official Native Plugin Showcase
+    // Scene 5 (88 - 110): Dual-Pane Official Native Plugin Showcase (Dark Frost)
     await cdp.evalJs(`window.__demoApi.setScene('05 // DUAL-PANE NATIVE PLUGIN', true)`);
     for (let f = 0; f < 22; f++) {
-      await captureFrame(f === 16);
+      await captureFrame();
       await sleep(40);
     }
 
