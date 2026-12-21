@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-21
+
+### Changed
+- **Ethereal Frosted Telemetry Redesign (Option B++)**: Rebuilt both the dashboard and sidebar around an ultra-pale frosted matte glass aesthetic with soft diffused aurora light washes, a 22px micro dot-matrix canvas, 1px specular top rims, precision L-shaped corner brackets (`.tech-corners`), micro-ruler tick strips (`.micro-ruler`), and fully balanced light and cool mist-slate dark themes (replacing legacy neon green glow).
+- **Offline Embedded Variable Typography**: Added `@fontsource-variable/inter` (latin, 47.2 KiB) and `@fontsource-variable/jetbrains-mono` (latin, 39.5 KiB) via `scripts/generate-embedded-fonts.mjs` as inline Base64 `@font-face` rules (115.9 KiB CSS), paired with modern CJK system fallbacks (`PingFang SC`, `HarmonyOS Sans SC`, `Microsoft YaHei UI`). Hero metrics now use crisp `Inter Variable` 600 with `tabular-nums` instead of `Consolas 300`.
+- **Single-Source Design Tokens**: Consolidated four duplicated theme CSS blocks into `src/webview/styles/designTokens.mjs` shared by VS Code Webviews (`getWebviewHtml.ts`, `getSidebarHtml.ts`) and Antigravity MCP App bundles (`scripts/build-plugin.mjs`), and added `font-src data:` to VS Code Webview CSP headers.
+- **Streamlined Three-Tab Dashboard Architecture**: Replaced the crowded single-page stack with a floating frosted header containing **`Overview / Sessions / System`** tabs (`总览 / 会话 / 系统`), a geometric HUD viewfinder logo, compact countdown ring, and grouped `CSV / JSON / EN` micro-chips.
+
+### Added
+- **Hero Sparklines & Smooth Trend Reticle**: Added real-data SVG mini sparklines inside `KpiStrip` focal cards (derived from `activityHeatmap`), and upgraded `UsageTrendChart` to smooth Bezier area curves with gradient fills, dashed gridlines, vertical crosshair reticles, and frosted floating tooltips across `Tokens / Est. Cost / Cache Hit`.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

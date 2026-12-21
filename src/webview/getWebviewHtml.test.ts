@@ -38,7 +38,10 @@ describe('getWebviewHtml', () => {
       expect(html).toContain('http-equiv="Content-Security-Policy"');
       expect(html).toContain(`default-src 'none'`);
       expect(html).toContain(`img-src vscode-webview-resource: data:`);
+      expect(html).toContain(`font-src data: vscode-webview-resource:`);
       expect(html).toContain(`style-src 'unsafe-inline' vscode-webview-resource:`);
+      expect(html).toContain(`@font-face{font-family:'Inter Variable'`);
+      expect(html).toContain(`@font-face{font-family:'JetBrains Mono Variable'`);
       
       const nonceMatch = html.match(/nonce="([^"]+)"/);
       expect(nonceMatch).toBeTruthy();

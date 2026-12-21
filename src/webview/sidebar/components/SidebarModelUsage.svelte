@@ -54,7 +54,9 @@
     flex-direction: column;
     gap: 8px;
     padding: 10px 11px;
-    background: var(--surface-glass, var(--surface-subtle));
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     box-shadow: var(--shadow-elevated);
@@ -63,30 +65,29 @@
     margin: 0;
     font-size: 11px;
     font-weight: 600;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    color: var(--text-strong);
   }
   .model-list {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: 7px;
   }
   .model-item {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
   }
   .model-header {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     gap: 8px;
-    font-size: 12px;
+    font-size: 11.5px;
   }
   .model-name {
     font-family: var(--code-font);
-    color: var(--text);
+    font-size: 11px;
+    color: var(--text-strong);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -96,30 +97,33 @@
   .model-tokens {
     color: var(--muted);
     flex-shrink: 0;
-    font-family: var(--code-font);
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
   }
   .bar-track {
     height: 5px;
-    background: var(--track-bg, var(--surface-line));
+    background: var(--track-bg);
     border-radius: 999px;
     overflow: hidden;
   }
   .bar-fill {
     height: 100%;
-    background: linear-gradient(90deg, var(--accent), var(--accent-emerald, var(--accent-strong)));
+    background: linear-gradient(90deg, var(--accent), var(--accent-indigo));
     border-radius: 999px;
-    transition: width 0.45s var(--ease-spring, ease);
+    opacity: 0.85;
+    transition: width 0.45s var(--ease-spring);
   }
   .model-meta {
     font-size: 10px;
     color: var(--muted);
   }
   .more-label {
-    font-size: 11px;
+    font-size: 10.5px;
     color: var(--muted);
     text-align: center;
-    padding: var(--spacing-xs) 0;
+    padding: 2px 0;
   }
   .empty {
     font-size: 11px;

@@ -1,6 +1,50 @@
 import type { DashboardState } from '../../types';
 import { computePeriodUsage, createEmptyPeriodUsage, type PeriodUsageSummary } from '../../core/usageSummary';
 
+export type CacheTtlFreshnessState = 'warm' | 'cooling' | 'cold' | 'idle';
+
+export type CacheTtlFreshness = {
+  state: CacheTtlFreshnessState;
+  elapsedMs: number | null;
+};
+
+const TTL_WARM_LIMIT_MS = 3 * 60 * 1000;
+const TTL_COOLING_LIMIT_MS = 5 * 60 * 1000;
+const TTL_IDLE_LIMIT_MS = 24 * 60 * 60 * 1000;
+
+export function computeInputCacheHitRate(
+  inputTokens: number,
+  cacheReadTokens: number
+): number | null {
+  const safeInput = Number.isFinite(inputTokens) && inputTokens > 0 ? inputTokens : 0;
+  const safeCacheRead = Number.isFinite(cacheReadTokens) && cacheReadTokens > 0 ? cacheReadTokens : 0;
+  const promptInputTotal = safeInput + safeCacheRead;
+  if (promptInputTotal <= 0) {
+    return null;
+  }
+  return (safeCacheRead / promptInputTotal) * 100;
+}
+
+export function computeCacheTtlFreshness(
+  lastActivityAt: number | undefined,
+  nowMs: number = Date.now()
+): CacheTtlFreshness {
+  if (typeof lastActivityAt !== 'number' || !Number.isFinite(lastActivityAt) || lastActivityAt <= 0) {
+    return { state: 'idle', elapsedMs: null };
+  }
+  const elapsedMs = Math.max(0, nowMs - lastActivityAt);
+  if (elapsedMs > TTL_IDLE_LIMIT_MS) {
+    return { state: 'idle', elapsedMs };
+  }
+  if (elapsedMs < TTL_WARM_LIMIT_MS) {
+    return { state: 'warm', elapsedMs };
+  }
+  if (elapsedMs < TTL_COOLING_LIMIT_MS) {
+    return { state: 'cooling', elapsedMs };
+  }
+  return { state: 'cold', elapsedMs };
+}
+
 type DerivedDashboardInsights = DashboardState & {
   monthlyUsage: PeriodUsageSummary;
   todayUsage: PeriodUsageSummary;

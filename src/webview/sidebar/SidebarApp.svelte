@@ -40,6 +40,8 @@
 
   $: insights = $dashboardState ? deriveDashboardInsights($dashboardState, todayDate) : null;
   $: isRefreshing = $dashboardRefreshing || insights?.syncStatus === 'running';
+  $: latestActiveSessionMs = insights?.sortedSessions.find((s) => s.status === 'active')?.lastModifiedMs
+    ?? insights?.sortedSessions[0]?.lastModifiedMs;
 
   function handleRefresh() {
     sidebarApi.postMessage({ type: 'sidebar/refresh' });
@@ -56,8 +58,16 @@
 
 {#if insights}
   <div class="sidebar-shell">
-    <header class="sidebar-header">
-      <h1 class="sidebar-title"><span>{$i18n.sidebarTitle}</span></h1>
+    <header class="sidebar-header frosted-card">
+      <div class="sidebar-brand">
+        <span class="sidebar-logo" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 18 18" fill="none">
+            <path d="M2.5 6V3.5C2.5 2.95 2.95 2.5 3.5 2.5H6M12 2.5H14.5C15.05 2.5 15.5 2.95 15.5 3.5V6M15.5 12V14.5C15.5 15.05 15.05 15.5 14.5 15.5H12M6 15.5H3.5C2.95 15.5 2.5 15.05 2.5 14.5V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="9" cy="9" r="2.2" fill="currentColor"/>
+          </svg>
+        </span>
+        <h1 class="sidebar-title"><span>{$i18n.sidebarTitle}</span></h1>
+      </div>
       <div class="sidebar-actions">
         <button class="lang-btn" type="button" on:click={toggleLocale} title={$i18n.langSwitchTitle}>
           {$i18n.langSwitchLabel}
@@ -90,6 +100,7 @@
         pricing={insights.pricing}
         monthlyUsage={insights.monthlyUsage}
         todayUsage={insights.todayUsage}
+        lastActivityAt={latestActiveSessionMs}
       />
       <SidebarTokenMix breakdown={insights.todayUsage} dateLabel={insights.todayUsage.label} />
       <SidebarModelUsage models={insights.analytics.modelUsage} />
@@ -118,35 +129,51 @@
     display: flex;
     flex-direction: column;
     min-height: 100vh;
-    background:
-      radial-gradient(ellipse 90% 35% at 50% 0%, rgba(94, 234, 212, 0.055), transparent 70%);
-    animation: fade-in 220ms var(--ease-spring, ease);
+    animation: fade-in 220ms var(--ease-spring);
   }
   .sidebar-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px var(--spacing-md);
-    border-bottom: 1px solid var(--line);
-    background: var(--surface-glass, var(--bg));
-    backdrop-filter: blur(14px) saturate(135%);
+    padding: 8px 10px;
+    margin: 8px 10px 0;
+    border-radius: var(--radius);
     position: sticky;
-    top: 0;
+    top: 8px;
     z-index: 10;
+    gap: 6px;
+  }
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .sidebar-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-strong);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface-elevated));
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+    flex-shrink: 0;
   }
   .sidebar-title {
     margin: 0;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    color: var(--text);
-    display: flex;
-    align-items: center;
-    gap: 6px;
+    color: var(--text-strong);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .sidebar-actions {
     display: flex;
-    gap: 4px;
+    gap: 3px;
+    flex-shrink: 0;
   }
   .icon-btn {
     display: flex;
@@ -159,16 +186,15 @@
     color: var(--muted);
     border-radius: var(--radius-sm);
     cursor: pointer;
-    font-size: 14px;
-    transition: background 160ms, color 160ms, border-color 160ms;
+    transition: background 140ms, color 140ms, border-color 140ms;
   }
   .icon-btn:hover:not(:disabled) {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    background: var(--pill-active-bg);
     border-color: var(--line);
-    color: var(--accent-strong, var(--text));
+    color: var(--text-strong);
   }
   .icon-btn:disabled {
-    opacity: 0.6;
+    opacity: 0.55;
     cursor: wait;
   }
   .icon-btn svg.spinning {
@@ -184,17 +210,18 @@
     font-size: 10px;
     font-family: var(--code-font);
     cursor: pointer;
-    transition: color 140ms, border-color 140ms;
+    transition: color 140ms, border-color 140ms, background 140ms;
   }
   .lang-btn:hover {
-    color: var(--accent-strong, var(--text));
+    color: var(--text-strong);
     border-color: var(--accent);
+    background: var(--pill-active-bg);
   }
   .sidebar-content {
-    padding: var(--spacing-md);
+    padding: 10px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
     overflow-y: auto;
   }
   .loading {
@@ -217,8 +244,8 @@
     padding: 4px 12px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--line);
-    background: var(--surface-subtle);
-    color: var(--text);
+    background: var(--pill-active-bg);
+    color: var(--text-strong);
     cursor: pointer;
     font-size: 12px;
   }
@@ -226,8 +253,8 @@
     padding: 8px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
-    color: var(--accent-strong);
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface-glass));
+    color: var(--accent-text);
     font-size: 11px;
     line-height: 1.4;
   }
@@ -239,15 +266,15 @@
     padding: 8px 10px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--danger);
-    background: var(--bg-elevated);
+    background: var(--surface-glass);
     color: var(--danger);
     font-size: 11px;
     line-height: 1.4;
   }
   .loading-spinner {
-    width: 20px;
-    height: 20px;
-    border: 2px solid var(--line);
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--surface-line);
     border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;

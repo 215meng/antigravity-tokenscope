@@ -73,63 +73,73 @@
 
 <style>
   .analytical-card {
-    background: var(--panel);
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     box-shadow: var(--shadow-elevated);
+    position: relative;
     flex: 1;
   }
+  .analytical-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--edge-highlight);
+    opacity: 0.9;
+    pointer-events: none;
+  }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: rgba(255, 255, 255, 0.01);
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
     color: var(--muted);
   }
   .card-body {
-    padding: var(--spacing-md);
+    padding: 14px 16px 16px;
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
+    gap: 14px;
   }
   .breakdown-section {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: 8px;
   }
   .subsection-title {
     margin: 0;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
     color: var(--muted);
   }
   .breakdown-list {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: 10px;
   }
   .breakdown-item {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: 5px;
   }
   .item-info {
     display: flex;
@@ -137,63 +147,63 @@
     align-items: center;
   }
   .item-stats {
-    font-size: 11px;
-    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-strong);
   }
   .bar-container {
-    height: 3px;
-    background: var(--track-bg, rgba(255, 255, 255, 0.04));
-    border-radius: 1.5px;
+    height: 5px;
+    background: var(--track-bg);
+    border-radius: 999px;
     overflow: hidden;
-    box-shadow: inset 0 0 0 1px var(--surface-line);
   }
   .bar {
     height: 100%;
-    border-radius: 1.5px;
-    transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+    border-radius: 999px;
+    transition: width 0.5s var(--ease-spring);
   }
   .divider {
     height: 1px;
-    background: var(--line);
+    background: var(--surface-line);
   }
 
   .tag {
     display: inline-flex;
     align-items: center;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 500;
   }
   .tag-neutral {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.04));
+    background: var(--surface-subtle);
     color: var(--text);
-    border: 1px solid var(--line);
+    border: 1px solid var(--surface-line);
   }
   .tag-active {
-    background: rgba(136, 216, 176, 0.1);
-    color: var(--accent-strong);
-    border: 1px solid rgba(136, 216, 176, 0.2);
+    background: color-mix(in srgb, var(--accent-emerald) 14%, transparent);
+    color: var(--text-strong);
+    border: 1px solid color-mix(in srgb, var(--accent-emerald) 30%, transparent);
   }
   .tag-exported {
-    background: rgba(115, 184, 255, 0.12);
-    color: var(--accent);
-    border: 1px solid rgba(115, 184, 255, 0.24);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent-text);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   }
   .bar-neutral {
-    background: var(--bar-neutral, rgba(255, 255, 255, 0.35));
+    background: var(--bar-neutral);
   }
   .bar-active {
-    background: var(--accent-strong);
+    background: var(--accent-emerald);
   }
   .bar-exported {
-    background: #73b8ff;
+    background: var(--accent);
   }
   .compact-note {
-    gap: var(--spacing-sm);
-    padding-top: var(--spacing-xs);
+    gap: 6px;
+    padding-top: 2px;
   }
   .note-row {
     display: flex;
@@ -203,8 +213,10 @@
     font-size: 11px;
   }
   .note-row strong {
-    color: var(--text);
+    color: var(--text-strong);
     font-size: 12px;
     font-weight: 600;
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums;
   }
 </style>

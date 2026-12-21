@@ -110,9 +110,11 @@
   .session-list {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: 7px;
     padding: 10px 11px;
-    background: var(--surface-glass, var(--surface-subtle));
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     box-shadow: var(--shadow-elevated);
@@ -124,11 +126,9 @@
   }
   .section-label {
     margin: 0;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
+    color: var(--text-strong);
   }
   .session-count {
     font-size: 10px;

@@ -4,7 +4,7 @@
   import { deriveDashboardInsights } from './lib/deriveDashboardInsights';
   import { i18n } from './lib/i18n';
   import { vscodeApi } from './lib/vscodeApi';
-  import HeaderBar from './components/HeaderBar.svelte';
+  import HeaderBar, { type DashboardTab } from './components/HeaderBar.svelte';
   import KpiStrip from './components/KpiStrip.svelte';
   import SessionLeaderboard from './components/SessionLeaderboard.svelte';
   import UsageTrendChart from './components/UsageTrendChart.svelte';
@@ -23,6 +23,11 @@
   let todayDate = new Date();
   let todayKey = getLocalDateKey(todayDate);
   let dayCheckTimer: ReturnType<typeof setInterval> | null = null;
+  let activeTab: DashboardTab = 'overview';
+
+  function handleTabChange(nextTab: DashboardTab) {
+    activeTab = nextTab;
+  }
 
   onMount(() => {
     dayCheckTimer = setInterval(() => {
@@ -48,59 +53,62 @@
 
 {#if insights}
   <div class="shell">
-    <HeaderBar state={insights} />
+    <HeaderBar state={insights} {activeTab} onTabChange={handleTabChange} />
 
     <main class="main-content">
       {#if $dashboardError}
-        <div class="error-banner" role="alert">
+        <div class="error-banner frosted-card" role="alert">
           <span>{$dashboardError}</span>
           <button class="retry-btn" on:click={() => vscodeApi.postMessage({ type: 'dashboard/ready' })}>{$i18n.retry}</button>
         </div>
       {/if}
 
       {#if !insights.hasSessions && (insights.syncStatus === 'running' || insights.exportStatus.status === 'running')}
-        <div class="sync-banner" role="status">
+        <div class="sync-banner frosted-card" role="status">
           {$i18n.initialScanBanner}
         </div>
       {/if}
 
-      <section aria-label="Overview Hero" class="hero-region">
-        <KpiStrip
-          summary={insights.summary}
-          pricing={insights.pricing}
-          monthlyUsage={insights.monthlyUsage}
-          todayUsage={insights.todayUsage}
-        />
-      </section>
-
-      <div class="dashboard-grid">
-        <section aria-label="Analysis Canvas" class="analysis-canvas">
-          <UsageTrendChart heatmap={insights.analytics.activityHeatmap} />
-          <ActivityHeatmap heatmap={insights.analytics.activityHeatmap} />
-          <ModelUsage models={insights.analytics.modelUsage} />
+      {#if activeTab === 'overview'}
+        <section aria-label="Overview Hero" class="hero-region">
+          <KpiStrip
+            summary={insights.summary}
+            pricing={insights.pricing}
+            monthlyUsage={insights.monthlyUsage}
+            todayUsage={insights.todayUsage}
+            heatmap={insights.analytics.activityHeatmap}
+          />
         </section>
 
-        <aside aria-label="Operations Rail" class="operations-rail">
-          <TokenBreakdownPanel
-            breakdown={insights.todayUsage}
-            dateLabel={insights.todayUsage.label}
-            monthBreakdown={insights.monthlyUsage}
-            monthLabel={insights.monthlyUsage.label}
-            last30DaysBreakdown={insights.last30DaysUsage}
-          />
-        </aside>
-      </div>
+        <div class="dashboard-grid">
+          <section aria-label="Analysis Canvas" class="analysis-canvas">
+            <UsageTrendChart heatmap={insights.analytics.activityHeatmap} />
+            <ActivityHeatmap heatmap={insights.analytics.activityHeatmap} />
+            <ModelUsage models={insights.analytics.modelUsage} />
+          </section>
 
-      <section aria-label="System Status & Coverage" class="bottom-cards">
-        <SourceModeBreakdown coverage={insights.analytics.rpcCoverage} exportedInLastRun={insights.exportStatus.lastExportedCount} />
-        <SystemStatus state={insights} />
-        <Configuration state={insights} />
-        <AboutMetrics />
-      </section>
-
-      <section aria-label="Session Deck" class="session-deck">
-        <SessionLeaderboard sessions={insights.sortedSessions} totalSessionCount={insights.summary.sessionCount} />
-      </section>
+          <aside aria-label="Operations Rail" class="operations-rail">
+            <TokenBreakdownPanel
+              breakdown={insights.todayUsage}
+              dateLabel={insights.todayUsage.label}
+              monthBreakdown={insights.monthlyUsage}
+              monthLabel={insights.monthlyUsage.label}
+              last30DaysBreakdown={insights.last30DaysUsage}
+            />
+          </aside>
+        </div>
+      {:else if activeTab === 'sessions'}
+        <section aria-label="Session Deck" class="session-deck">
+          <SessionLeaderboard sessions={insights.sortedSessions} totalSessionCount={insights.summary.sessionCount} />
+        </section>
+      {:else}
+        <section aria-label="System Status & Coverage" class="system-grid">
+          <SourceModeBreakdown coverage={insights.analytics.rpcCoverage} exportedInLastRun={insights.exportStatus.lastExportedCount} />
+          <SystemStatus state={insights} />
+          <Configuration state={insights} />
+          <AboutMetrics />
+        </section>
+      {/if}
     </main>
   </div>
 {:else if $dashboardError}
@@ -110,7 +118,7 @@
   </div>
 {:else}
   <div class="loading">
-    <div class="skeleton-shell">
+    <div class="skeleton-shell frosted-card">
       <div class="skeleton-pulse-dot"></div>
       <span>{$i18n.waitingDashboard}</span>
     </div>
@@ -122,16 +130,13 @@
     display: flex;
     flex-direction: column;
     min-height: 100vh;
-    background:
-      radial-gradient(ellipse 65% 40% at 15% 0%, rgba(94, 234, 212, 0.055), transparent 65%),
-      radial-gradient(ellipse 50% 35% at 88% 4%, rgba(96, 165, 250, 0.045), transparent 65%);
-    animation: fade-in 260ms var(--ease-spring, ease);
+    animation: fade-in 240ms var(--ease-spring, ease);
   }
   .main-content {
-    padding: var(--spacing-lg) var(--spacing-xl) var(--spacing-xl);
+    padding: var(--spacing-md) var(--spacing-xl) var(--spacing-xl);
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md);
     max-width: 1600px;
     margin: 0 auto;
     width: 100%;
@@ -142,29 +147,31 @@
   .dashboard-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 360px;
-    gap: var(--spacing-lg);
+    gap: var(--spacing-md);
     align-items: start;
   }
   .analysis-canvas {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
-  }
-  .bottom-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: var(--spacing-md);
+    min-width: 0;
   }
   .operations-rail {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
     position: sticky;
-    top: 64px;
+    top: 76px;
+    min-width: 0;
+  }
+  .system-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--spacing-md);
+    align-items: stretch;
   }
   .session-deck {
     width: 100%;
-    margin-top: var(--spacing-xs);
   }
   .loading {
     padding: 42px 20px;
@@ -177,7 +184,6 @@
     justify-content: center;
     height: 100vh;
     font-size: 13px;
-    letter-spacing: 0.02em;
   }
   .skeleton-shell {
     display: inline-flex;
@@ -185,20 +191,16 @@
     gap: 10px;
     padding: 12px 20px;
     border-radius: 999px;
-    background: var(--surface-glass, var(--bg-elevated));
-    border: 1px solid var(--line);
-    box-shadow: var(--shadow-elevated);
   }
   .skeleton-pulse-dot {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 12px var(--accent);
     animation: pulse-ring 1.6s ease-in-out infinite;
   }
   @keyframes pulse-ring {
-    0%, 100% { transform: scale(0.9); opacity: 0.6; }
+    0%, 100% { transform: scale(0.9); opacity: 0.55; }
     50% { transform: scale(1.2); opacity: 1; }
   }
   .error-text {
@@ -209,25 +211,23 @@
   }
   .retry-btn {
     padding: 6px 14px;
-    border-radius: 8px;
-    border: 1px solid var(--line);
-    background: var(--bg-elevated);
-    color: var(--text);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--pill-active-bg);
+    color: var(--text-strong);
     cursor: pointer;
-    transition: border-color 180ms var(--ease-spring, ease), transform 180ms var(--ease-spring, ease);
+    font-size: 12px;
+    transition: border-color 180ms var(--ease-spring), transform 180ms var(--ease-spring);
   }
   .retry-btn:hover {
-    border-color: var(--line-hover, var(--accent));
+    border-color: var(--accent);
     transform: translateY(-1px);
   }
   .sync-banner {
     padding: 10px 16px;
-    border-radius: 12px;
-    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
-    background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-    color: var(--accent-strong);
-    font-size: 13px;
-    backdrop-filter: blur(8px);
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+    color: var(--accent-text);
+    font-size: 12.5px;
   }
   .error-banner {
     display: flex;
@@ -235,16 +235,14 @@
     justify-content: space-between;
     gap: 12px;
     padding: 10px 16px;
-    border-radius: 12px;
-    border: 1px solid var(--danger);
-    background: var(--bg-elevated);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
     color: var(--danger);
-    font-size: 13px;
+    font-size: 12.5px;
   }
   @keyframes fade-in {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      transform: translateY(4px);
     }
     to {
       opacity: 1;
@@ -257,14 +255,14 @@
       grid-template-columns: 1fr;
     }
     .main-content {
-      padding: var(--spacing-md) var(--spacing-md) var(--spacing-xl);
+      padding: var(--spacing-md);
     }
     .operations-rail {
       position: static;
     }
   }
-  @media (max-width: 800px) {
-    .bottom-cards {
+  @media (max-width: 820px) {
+    .system-grid {
       grid-template-columns: 1fr;
     }
   }

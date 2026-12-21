@@ -40,70 +40,78 @@
 
 <style>
   .analytical-card {
-    background: var(--panel);
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     box-shadow: var(--shadow-elevated);
+    position: relative;
     flex: 1;
   }
+  .analytical-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--edge-highlight);
+    opacity: 0.9;
+    pointer-events: none;
+  }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: rgba(255, 255, 255, 0.01);
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
     color: var(--muted);
   }
   .card-body {
-    padding: var(--spacing-md);
+    padding: 14px 16px 16px;
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
+    gap: 12px;
   }
-
   .config-card {
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.02));
+    background: var(--surface-subtle);
     border: 1px solid var(--surface-line);
-    border-radius: 8px;
-    padding: var(--spacing-sm);
+    border-radius: var(--radius-sm);
+    padding: 12px;
   }
-
   .config-item {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
-    margin-bottom: var(--spacing-sm);
+    gap: 4px;
+    margin-bottom: 10px;
   }
   .config-item:last-child {
     margin-bottom: 0;
   }
   .config-label {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
   }
   .config-value {
-    font-size: 10px;
-    color: var(--text);
-    background: var(--surface-subtle, rgba(0, 0, 0, 0.2));
-    padding: var(--spacing-xs) var(--spacing-sm);
-    border-radius: 4px;
+    font-size: 11px;
+    color: var(--text-strong);
+    background: var(--surface-subtle);
+    padding: 5px 8px;
+    border-radius: 6px;
     border: 1px solid var(--surface-line);
     word-break: break-all;
   }
@@ -111,20 +119,18 @@
     font-family: var(--code-font);
   }
   .info-card {
-    border: 1px solid rgba(130, 170, 227, 0.3);
-    background: rgba(130, 170, 227, 0.08);
-    border-radius: 8px;
-    padding: var(--spacing-sm);
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: 4px;
   }
   .info-title {
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: var(--accent);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    color: var(--accent-text);
   }
   .info-copy {
     font-size: 11px;

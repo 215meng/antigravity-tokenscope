@@ -21,25 +21,39 @@ describe('App', () => {
     expect(getByText('正在等待监控面板数据...')).toBeTruthy();
   });
 
-  it('renders dashboard shell with key sections and switches between Chinese and English', async () => {
+  it('renders overview, sessions, and system tabs and switches between Chinese and English', async () => {
     dashboardState.set(mockDashboardState);
     const { getByRole, getAllByText, getByText } = render(App);
-    
+
     expect(getAllByText('Antigravity TokenScope').length).toBeGreaterThan(0);
-    
+
+    // Overview tab is active by default
     expect(getByRole('region', { name: /overview hero/i })).toBeTruthy();
     expect(getByRole('region', { name: /analysis canvas/i })).toBeTruthy();
     expect(getByRole('complementary', { name: /operations rail/i })).toBeTruthy();
-    expect(getByRole('region', { name: /session deck/i })).toBeTruthy();
     expect(getByText('$0.0041')).toBeTruthy();
     expect(getByText(/未匹配 LiteLLM 价格表/i)).toBeTruthy();
     expect(getByText('Token 总消耗量')).toBeTruthy();
 
-    // Switch to English
+    // Switch to Sessions tab
+    await fireEvent.click(getByRole('tab', { name: '会话' }));
+    expect(getByRole('region', { name: /session deck/i })).toBeTruthy();
+
+    // Switch to System tab
+    await fireEvent.click(getByRole('tab', { name: '系统' }));
+    expect(getByRole('region', { name: /system status & coverage/i })).toBeTruthy();
+
+    // Switch back to Overview and toggle English
+    await fireEvent.click(getByRole('tab', { name: '总览' }));
     await fireEvent.click(getByText('EN'));
-    expect(getAllByText('Total Tokens').length).toBeGreaterThanOrEqual(2);
+    expect(getAllByText('Total Tokens').length).toBeGreaterThanOrEqual(1);
     expect(getByText('Daily Activity Heatmap')).toBeTruthy();
     expect(getByText(/Unpriced in LiteLLM/i)).toBeTruthy();
+    expect(getByRole('tab', { name: 'Sessions' })).toBeTruthy();
+    expect(getByRole('tab', { name: 'System' })).toBeTruthy();
+    await fireEvent.click(getByRole('tab', { name: 'Sessions' }));
+    expect(getByText('Total Tokens')).toBeTruthy();
+    await fireEvent.click(getByRole('tab', { name: 'Overview' }));
 
     // Switch back to Chinese
     await fireEvent.click(getByText('中文'));

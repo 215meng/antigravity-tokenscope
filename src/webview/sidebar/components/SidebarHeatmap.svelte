@@ -92,9 +92,11 @@
   .mini-heatmap {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: 7px;
     padding: 10px 11px;
-    background: var(--surface-glass, var(--surface-subtle));
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     box-shadow: var(--shadow-elevated);
@@ -113,27 +115,25 @@
   .mini-swatch {
     width: 7px;
     height: 7px;
-    border-radius: 1.5px;
+    border-radius: 2px;
     border: 1px solid transparent;
   }
   .section-label {
     margin: 0;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
+    color: var(--text-strong);
   }
   .heatmap-grid {
     display: grid;
     grid-template-columns: repeat(10, 1fr);
-    gap: 2px;
+    gap: 3px;
   }
   .cell {
     aspect-ratio: 1;
-    border-radius: 2px;
+    border-radius: 3px;
     border: 1px solid transparent;
-    transition: transform 0.15s, border-color 0.15s;
+    transition: transform 0.15s var(--ease-spring), border-color 0.15s;
     cursor: default;
     min-width: 0;
   }

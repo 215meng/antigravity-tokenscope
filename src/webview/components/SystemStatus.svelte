@@ -93,87 +93,100 @@
 
 <style>
   .analytical-card {
-    background: var(--panel);
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     box-shadow: var(--shadow-elevated);
+    position: relative;
     flex: 1;
   }
+  .analytical-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--edge-highlight);
+    opacity: 0.9;
+    pointer-events: none;
+  }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: var(--surface-subtle);
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
     color: var(--muted);
   }
   .card-body {
-    padding: var(--spacing-md);
+    padding: 14px 16px 16px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     flex: 1;
     justify-content: space-between;
   }
   .status-card {
     background: var(--surface-subtle);
     border: 1px solid var(--surface-line);
-    border-radius: 8px;
-    padding: var(--spacing-sm);
+    border-radius: var(--radius-sm);
+    padding: 12px;
   }
   .status-header {
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm);
-    margin-bottom: var(--spacing-sm);
+    gap: 8px;
+    margin-bottom: 8px;
   }
   .status-icon {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
   }
-  .status-icon.idle { background: var(--accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent); }
-  .status-icon.running { background: var(--warm); animation: pulse 1.5s infinite; box-shadow: 0 0 8px color-mix(in srgb, var(--warm) 45%, transparent); }
-  .status-icon.error { background: var(--danger); box-shadow: 0 0 8px color-mix(in srgb, var(--danger) 45%, transparent); }
+  .status-icon.idle { background: var(--accent-emerald); }
+  .status-icon.running { background: var(--warm); animation: pulse 1.5s infinite; }
+  .status-icon.error { background: var(--danger); }
   .status-name {
     font-size: 12px;
-    font-weight: 500;
-    color: var(--text);
+    font-weight: 600;
+    color: var(--text-strong);
   }
   .status-body {
-    margin-bottom: var(--spacing-sm);
-    padding-bottom: var(--spacing-sm);
+    margin-bottom: 8px;
+    padding-bottom: 8px;
     border-bottom: 1px solid var(--surface-line);
   }
   .status-value {
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
+    color: var(--text-strong);
     margin-bottom: 2px;
   }
   .status-desc {
     font-size: 11px;
     color: var(--muted);
-    line-height: 1.4;
+    line-height: 1.45;
   }
   .status-footer {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
   }
   .kv-row {
     display: flex;
@@ -182,23 +195,22 @@
     gap: 8px;
   }
   .footer-label {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
-    letter-spacing: 0.03em;
   }
   .footer-value {
-    font-size: 10.5px;
-    color: var(--text);
+    font-size: 11px;
+    color: var(--text-strong);
     font-family: var(--code-font);
     text-align: right;
   }
   .footer-sub {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
     margin-top: 2px;
   }
   .footer-warn {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--warm);
     margin-top: 2px;
     overflow: hidden;
@@ -214,18 +226,17 @@
     flex: 1;
     min-width: 96px;
     border: 1px solid var(--line);
-    background: var(--surface-subtle);
-    color: var(--text);
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 11px;
+    background: var(--pill-active-bg);
+    color: var(--text-strong);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    font-size: 11.5px;
     font-weight: 500;
     cursor: pointer;
     transition: border-color 140ms, background 140ms, color 140ms;
   }
   .action-btn:hover:not(:disabled) {
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
   .action-btn:disabled {
     opacity: 0.5;
@@ -245,8 +256,8 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px;
-    border-radius: 8px;
+    padding: 10px;
+    border-radius: var(--radius-sm);
     border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
     background: color-mix(in srgb, var(--danger) 8%, transparent);
   }
@@ -259,8 +270,7 @@
     gap: 6px;
   }
   @keyframes pulse {
-    0% { opacity: 0.5; }
+    0%, 100% { opacity: 0.45; }
     50% { opacity: 1; }
-    100% { opacity: 0.5; }
   }
 </style>

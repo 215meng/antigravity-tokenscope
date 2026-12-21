@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { deriveDashboardInsights } from './deriveDashboardInsights';
+import {
+  computeCacheTtlFreshness,
+  computeInputCacheHitRate,
+  deriveDashboardInsights
+} from './deriveDashboardInsights';
 import { mockDashboardState } from '../test/fixtures/dashboardState.fixture';
 
 describe('deriveDashboardInsights', () => {
@@ -71,5 +75,25 @@ describe('deriveDashboardInsights', () => {
     expect(insights.todayUsage.totalTokens).toBe(800);
     expect(insights.last30DaysUsage.totalTokens).toBe(2000);
     expect(insights.last30DaysUsage.activeDays).toBe(2);
+  });
+
+  it('computes standard input-side cache hit rate without output or reasoning', () => {
+    expect(computeInputCacheHitRate(0, 0)).toBeNull();
+    expect(computeInputCacheHitRate(-10, 0)).toBeNull();
+    expect(computeInputCacheHitRate(200, 800)).toBeCloseTo(80, 5);
+    expect(computeInputCacheHitRate(0, 500)).toBeCloseTo(100, 5);
+    expect(computeInputCacheHitRate(500, 0)).toBeCloseTo(0, 5);
+  });
+
+  it('classifies 5-minute TTL freshness states correctly', () => {
+    const now = 1_700_000_000_000;
+    expect(computeCacheTtlFreshness(undefined, now)).toEqual({ state: 'idle', elapsedMs: null });
+    expect(computeCacheTtlFreshness(0, now)).toEqual({ state: 'idle', elapsedMs: null });
+    expect(computeCacheTtlFreshness(now + 5_000, now)).toEqual({ state: 'warm', elapsedMs: 0 });
+    expect(computeCacheTtlFreshness(now - 60_000, now)).toEqual({ state: 'warm', elapsedMs: 60_000 });
+    expect(computeCacheTtlFreshness(now - 3 * 60_000, now)).toEqual({ state: 'cooling', elapsedMs: 180_000 });
+    expect(computeCacheTtlFreshness(now - 4 * 60_000, now)).toEqual({ state: 'cooling', elapsedMs: 240_000 });
+    expect(computeCacheTtlFreshness(now - 5 * 60_000, now)).toEqual({ state: 'cold', elapsedMs: 300_000 });
+    expect(computeCacheTtlFreshness(now - 24 * 60 * 60_000 - 1, now).state).toBe('idle');
   });
 });

@@ -335,7 +335,9 @@
 
 <style>
   .analytical-card {
-    background: var(--surface-glass, var(--panel));
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     display: flex;
@@ -352,17 +354,17 @@
     right: 0;
     height: 1px;
     background: var(--edge-highlight);
-    opacity: 0.45;
+    opacity: 0.9;
+    pointer-events: none;
   }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    background: rgba(255, 255, 255, 0.01);
   }
   .header-left {
     display: flex;
@@ -375,23 +377,22 @@
     gap: 3px;
   }
   .legend-text {
-    font-size: 10px;
+    font-size: 10.5px;
     color: var(--muted);
     margin: 0 3px;
   }
   .legend-swatch {
     width: 10px;
     height: 10px;
-    border-radius: 2px;
+    border-radius: 3px;
     border: 1px solid transparent;
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
@@ -401,17 +402,16 @@
     padding: var(--spacing-md);
     overflow-x: auto;
     scrollbar-width: thin;
-    scrollbar-color: var(--line) transparent;
+    scrollbar-color: var(--line-strong) transparent;
     text-align: center;
     position: relative;
   }
   .heatmap-container::-webkit-scrollbar {
-    height: 8px;
+    height: 7px;
   }
   .heatmap-container::-webkit-scrollbar-thumb {
-    background-color: var(--line);
+    background-color: var(--line-strong);
     border-radius: 4px;
-    border: 2px solid var(--panel);
   }
   .calendar-container {
     display: inline-flex;
@@ -421,7 +421,7 @@
     text-align: left;
   }
   .months-header {
-    padding-left: 28px; /* sync with .days-column width + gap */
+    padding-left: 28px;
     display: grid;
     gap: 3px;
     height: 14px;
@@ -430,6 +430,7 @@
     font-size: 10px;
     color: var(--muted);
     line-height: 14px;
+    font-family: var(--code-font);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -446,7 +447,7 @@
     text-align: right;
   }
   .day-label {
-    font-size: 9px;
+    font-size: 9.5px;
     line-height: 12px;
     color: var(--muted);
   }
@@ -463,66 +464,64 @@
   .heatmap-cell {
     width: 12px;
     height: 12px;
-    border-radius: 2px;
-    border: 1px solid transparent; /* default transparent to avoid flicker */
-    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    transition: transform 0.18s var(--ease-spring), box-shadow 0.18s;
     cursor: pointer;
   }
   .heatmap-cell:hover {
-    transform: scale(1.35);
+    transform: scale(1.3);
     z-index: 10;
     position: relative;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
     border-color: var(--accent-strong) !important;
   }
 
-  /* Popover styles */
   .heatmap-popover {
     position: fixed;
     z-index: 2147483647;
     isolation: isolate;
     transform: translate(-50%, -100%);
     min-width: 240px;
-    background: var(--popover-bg, #151d20);
+    background: var(--popover-bg);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
     color: var(--text);
-    border: 1px solid var(--line-strong, var(--line));
-    border-radius: 10px;
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35), 0 2px 10px rgba(0, 0, 0, 0.2);
-    padding: 14px 16px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+    padding: 13px 15px;
     pointer-events: auto;
-    animation: popover-in 0.14s cubic-bezier(0.4, 0, 0.2, 1);
+    animation: popover-in 0.14s var(--ease-spring);
   }
   .heatmap-popover.below {
     transform: translate(-50%, 0);
   }
 
   @keyframes popover-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
 
   .popover-date {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
+    color: var(--text-strong);
+    font-family: var(--code-font);
     margin-bottom: 2px;
   }
 
   .popover-divider {
     height: 1px;
-    background: var(--line);
-    margin: 10px 0;
+    background: var(--surface-line);
+    margin: 9px 0;
   }
 
   .popover-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 3px 0;
+    padding: 2.5px 0;
   }
 
   .popover-row--highlight {
@@ -530,20 +529,21 @@
   }
 
   .popover-label {
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--muted);
   }
 
   .popover-value {
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    color: var(--text);
+    color: var(--text-strong);
     font-variant-numeric: tabular-nums;
+    font-family: var(--font-display);
   }
 
   .popover-value--accent {
-    font-size: 18px;
-    font-weight: 700;
-    color: var(--accent-strong, #2a9df4);
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--accent-text);
   }
 </style>

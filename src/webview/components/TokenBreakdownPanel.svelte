@@ -35,16 +35,16 @@
   $: cacheHitPct = categorizedTotal > 0 ? (activeBreakdown.cacheReadTokens / categorizedTotal) * 100 : 0;
 
   $: items = [
+    { key: 'cache', label: $i18n.cacheLabel, tokens: cacheTokens, pct: (cacheTokens / total) * 100 },
     { key: 'input', label: $i18n.inputLabel, tokens: activeBreakdown.inputTokens, pct: (activeBreakdown.inputTokens / total) * 100 },
     { key: 'output', label: $i18n.outputLabel, tokens: activeBreakdown.outputTokens, pct: (activeBreakdown.outputTokens / total) * 100 },
-    { key: 'cache', label: $i18n.cacheLabel, tokens: cacheTokens, pct: (cacheTokens / total) * 100 },
     { key: 'reasoning', label: $i18n.reasoningLabel, tokens: activeBreakdown.reasoningTokens, pct: (activeBreakdown.reasoningTokens / total) * 100 }
   ];
 
   const formatPct = (pct: number) => pct < 0.1 && pct > 0 ? '<0.1%' : `${pct.toFixed(1)}%`;
 </script>
 
-<article class="analytical-card">
+<article class="analytical-card frosted-card tech-corners">
   <div class="card-header">
     <div>
       <h2 class="section-title">{$i18n.tokenBreakdownTitle}</h2>
@@ -76,13 +76,6 @@
       {/if}
     </div>
 
-    <div class="coverage-copy">
-      <span>{$i18n.classifiedTotal}: {formatNumber(categorizedTotal)}</span>
-      {#if activeBreakdown.totalTokens !== categorizedTotal}
-        <span>• {formatPct(categorizedTotal / Math.max(activeBreakdown.totalTokens, 1) * 100)} {$i18n.classifiedPct}</span>
-      {/if}
-    </div>
-
     <div class="stacked-bar">
       {#each items as item}
         {#if item.tokens > 0}
@@ -94,41 +87,64 @@
     <div class="legend">
       {#each items as item}
         <div class="legend-item">
-          <div class="legend-color {item.key}"></div>
-          <div class="legend-info">
+          <div class="legend-left">
+            <span class="legend-dot {item.key}"></span>
             <span class="legend-label">{item.label}</span>
-            <span class="legend-value">{formatNumber(item.tokens)} <span class="legend-pct">({formatPct(item.pct)})</span></span>
+          </div>
+          <div class="legend-right">
+            <span class="legend-value">{formatNumber(item.tokens)}</span>
+            <span class="legend-pct">{formatPct(item.pct)}</span>
           </div>
         </div>
       {/each}
+    </div>
+
+    <div class="coverage-copy">
+      <span>{$i18n.classifiedTotal}: {formatNumber(categorizedTotal)}</span>
+      {#if activeBreakdown.totalTokens !== categorizedTotal}
+        <span>· {formatPct(categorizedTotal / Math.max(activeBreakdown.totalTokens, 1) * 100)} {$i18n.classifiedPct}</span>
+      {/if}
     </div>
   </div>
 </article>
 
 <style>
   .analytical-card {
-    background: var(--canvas-bg);
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+  }
+  .analytical-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--edge-highlight);
+    opacity: 0.9;
+    pointer-events: none;
   }
   .card-header {
-    padding: 0 0 var(--spacing-md) 0;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
-    align-items: flex-end;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .section-title {
     margin: 0;
-    font-size: 16px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    font-family: var(--font-display);
+    color: var(--text-strong);
     letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
     color: var(--muted);
-    margin-top: 2px;
+    margin-top: 1px;
   }
   .period-tabs {
     display: inline-flex;
@@ -138,44 +154,30 @@
     background: var(--surface-subtle);
   }
   .period-tab {
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
     color: var(--muted);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
     border-radius: 999px;
     cursor: pointer;
-    transition: background 140ms, color 140ms;
+    transition: background 140ms, color 140ms, border-color 140ms;
   }
   .period-tab:hover {
-    color: var(--text);
+    color: var(--text-strong);
   }
   .period-tab.active {
-    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
-    color: var(--text);
+    background: var(--pill-active-bg);
+    border-color: var(--pill-active-border);
+    color: var(--text-strong);
+    font-weight: 600;
   }
   .card-body {
-    background: var(--surface-glass, var(--panel));
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: var(--spacing-lg);
+    padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    box-shadow: var(--shadow-elevated);
-    position: relative;
-    overflow: hidden;
-  }
-  .card-body::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: var(--edge-highlight);
-    opacity: 0.5;
+    gap: 14px;
   }
   .total-header-row {
     display: flex;
@@ -189,9 +191,10 @@
     font-size: 11px;
     font-weight: 600;
     font-family: var(--code-font);
-    color: var(--accent-cache, #60a5fa);
-    background: color-mix(in srgb, var(--accent-cache, #60a5fa) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--accent-cache, #60a5fa) 28%, transparent);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-strong);
+    background: color-mix(in srgb, var(--accent-emerald) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-emerald) 38%, transparent);
     white-space: nowrap;
   }
   .total-display {
@@ -200,98 +203,107 @@
     align-items: flex-start;
   }
   .total-number {
-    font-size: 28px;
-    font-weight: 300;
-    color: var(--text);
-    line-height: 1.05;
-    font-family: var(--code-font);
+    font-size: 26px;
+    font-weight: 600;
+    color: var(--text-strong);
+    line-height: 1.08;
+    font-family: var(--font-display);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.03em;
   }
   .total-label {
     font-size: 11px;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-weight: 600;
-    margin-top: var(--spacing-xs);
-  }
-  .coverage-copy {
-    display: flex;
-    gap: var(--spacing-sm);
-    flex-wrap: wrap;
-    color: var(--muted);
-    font-size: 12px;
+    margin-top: 2px;
   }
   .stacked-bar {
     display: flex;
-    height: 24px;
-    border-radius: 12px;
+    height: 10px;
+    border-radius: 999px;
     overflow: hidden;
-    background: var(--track-bg, rgba(255, 255, 255, 0.06));
+    background: var(--track-bg);
     width: 100%;
-    box-shadow: inset 0 0 0 1px var(--surface-line);
+    gap: 2px;
+    padding: 1px;
   }
   .segment {
     height: 100%;
-    transition: width 0.55s var(--ease-spring, cubic-bezier(0.4, 0, 0.2, 1));
+    border-radius: 999px;
+    opacity: 0.88;
+    transition: width 0.55s var(--ease-spring);
   }
-  .segment:not(:last-child) {
-    border-right: 2px solid var(--panel);
-  }
+  .cache { background: var(--accent-cache); }
   .input { background: var(--accent); }
-  .output { background: var(--accent-emerald, var(--accent-strong)); }
-  .reasoning { background: var(--warm); }
-  .cache { background: var(--accent-cache, #60a5fa); }
+  .output { background: var(--accent-emerald); }
+  .reasoning { background: var(--accent-indigo); }
 
   .legend {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-  .legend-item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.02));
-    border-radius: 10px;
-    border: 1px solid var(--surface-line);
-    transition: border-color 160ms var(--ease-spring, ease), transform 160ms var(--ease-spring, ease);
-  }
-  .legend-item:hover {
-    border-color: var(--line-hover, var(--line));
-    transform: translateX(2px);
-  }
-  .legend-color {
-    width: 14px;
-    height: 14px;
-    border-radius: 4px;
-    margin-top: 2px;
-    flex-shrink: 0;
-  }
-  .legend-info {
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 6px;
+    border-bottom: 1px solid var(--surface-line);
+    transition: background 140ms;
+    border-radius: 6px;
+  }
+  .legend-item:last-child {
+    border-bottom: none;
+  }
+  .legend-item:hover {
+    background: var(--surface-subtle);
+  }
+  .legend-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
   .legend-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 12px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .legend-right {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-shrink: 0;
   }
   .legend-value {
-    font-size: 14px;
-    font-weight: 400;
-    color: var(--text);
-    font-family: var(--code-font);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-strong);
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums;
   }
   .legend-pct {
     color: var(--muted);
-    font-size: 12px;
-    font-weight: 400;
-    margin-left: 4px;
+    font-size: 11px;
+    font-family: var(--code-font);
+    font-variant-numeric: tabular-nums;
+    width: 44px;
+    text-align: right;
+  }
+  .coverage-copy {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--muted);
+    font-size: 11px;
+    padding-top: 2px;
   }
 </style>

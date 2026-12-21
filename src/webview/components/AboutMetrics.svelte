@@ -23,62 +23,73 @@
 
 <style>
   .analytical-card {
-    background: var(--panel);
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     box-shadow: var(--shadow-elevated);
+    position: relative;
     flex: 1;
   }
+  .analytical-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: var(--edge-highlight);
+    opacity: 0.9;
+    pointer-events: none;
+  }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: rgba(255, 255, 255, 0.01);
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
     color: var(--muted);
   }
   .card-body {
-    padding: var(--spacing-md);
+    padding: 14px 16px 16px;
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
-  }
-
-  .info-card {
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid var(--surface-line);
-    border-radius: 8px;
-    padding: var(--spacing-sm);
+    gap: 12px;
     flex: 1;
   }
-
+  .info-card {
+    background: var(--surface-subtle);
+    border: 1px solid var(--surface-line);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    flex: 1;
+  }
   .info-list {
     margin: 0;
-    padding: 0 0 0 var(--spacing-md);
-    font-size: 11px;
+    padding: 0 0 0 16px;
+    font-size: 11.5px;
     color: var(--muted);
-    line-height: 1.5;
+    line-height: 1.55;
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-xs);
+    gap: 6px;
   }
   .highlight {
-    color: var(--text);
-    font-weight: 500;
+    color: var(--text-strong);
+    font-weight: 600;
   }
 </style>

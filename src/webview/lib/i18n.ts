@@ -63,6 +63,9 @@ export type TranslationDict = {
   sidebarTitle: string;
   sidebarRefreshTitle: string;
   sidebarOpenDashboardTitle: string;
+  tabOverview: string;
+  tabSessions: string;
+  tabSystem: string;
 
   // Hero & KPI
   todayFocus: string;
@@ -89,6 +92,10 @@ export type TranslationDict = {
   classifiedTotal: string;
   classifiedPct: string;
   cacheHitLabel: string;
+  cacheHitFormulaHint: string;
+  ttlWarmLabel: string;
+  ttlCoolingLabel: string;
+  ttlColdLabel: string;
   inputLabel: string;
   outputLabel: string;
   cacheLabel: string;
@@ -256,6 +263,9 @@ const ZH_DICT: TranslationDict = {
   sidebarTitle: 'Token 用量简报',
   sidebarRefreshTitle: '立即刷新',
   sidebarOpenDashboardTitle: '打开完整监控大屏',
+  tabOverview: '总览',
+  tabSessions: '会话',
+  tabSystem: '系统',
 
   todayFocus: '今日用量',
   todayLabel: '今日',
@@ -281,6 +291,10 @@ const ZH_DICT: TranslationDict = {
   classifiedTotal: '已分类总计',
   classifiedPct: '已归类',
   cacheHitLabel: '缓存命中',
+  cacheHitFormulaHint: '输入侧口径：Cache Read / (Input + Cache Read)',
+  ttlWarmLabel: '缓存热 <3m',
+  ttlCoolingLabel: '将过期 3-5m',
+  ttlColdLabel: '已冷 >5m',
   inputLabel: '输入 (Input)',
   outputLabel: '输出 (Output)',
   cacheLabel: '缓存 (Cache)',
@@ -444,6 +458,9 @@ const EN_DICT: TranslationDict = {
   sidebarTitle: 'TokenScope Brief',
   sidebarRefreshTitle: 'Refresh now',
   sidebarOpenDashboardTitle: 'Open full dashboard',
+  tabOverview: 'Overview',
+  tabSessions: 'Sessions',
+  tabSystem: 'System',
 
   todayFocus: 'Today',
   todayLabel: 'Today',
@@ -469,6 +486,10 @@ const EN_DICT: TranslationDict = {
   classifiedTotal: 'Categorized',
   classifiedPct: 'classified',
   cacheHitLabel: 'Cache Hit',
+  cacheHitFormulaHint: 'Input-side ratio: Cache Read / (Input + Cache Read)',
+  ttlWarmLabel: 'Warm <3m',
+  ttlCoolingLabel: 'Cooling 3-5m',
+  ttlColdLabel: 'Cold >5m',
   inputLabel: 'Input',
   outputLabel: 'Output',
   cacheLabel: 'Cache',

@@ -7,6 +7,13 @@
   export let models: ModelUsageBreakdown[];
 
   const DEFAULT_VISIBLE = 6;
+  const SERIES_COLORS = [
+    'var(--accent)',
+    'var(--accent-indigo)',
+    'var(--accent-cache)',
+    'var(--accent-emerald)'
+  ];
+
   let sortMode: 'tokens' | 'cost' = 'tokens';
   let expanded = false;
 
@@ -25,7 +32,7 @@
     : Math.max(...models.map((m) => m.totalTokens), 1);
 </script>
 
-<article class="analytical-card">
+<article class="analytical-card frosted-card">
   <div class="card-header">
     <div class="header-left">
       <h2 class="section-title">{$i18n.modelUsageTitle}</h2>
@@ -40,23 +47,24 @@
   <div class="card-body">
     {#if visibleModels.length > 0}
       <div class="model-list">
-        {#each visibleModels as model (model.model)}
+        {#each visibleModels as model, idx (model.model)}
           {@const metricVal = sortMode === 'cost' ? (model.costUsd ?? 0) : model.totalTokens}
           {@const costSharePct = totalCostAll > 0 && model.costUsd ? (model.costUsd / totalCostAll) * 100 : 0}
+          {@const barColor = SERIES_COLORS[idx % SERIES_COLORS.length]}
           <div class="model-item">
             <div class="model-info">
               <span class="model-name" title={formatModelDisplayName(model.model)}>{formatModelDisplayName(model.model)}</span>
               <span class="model-stats">
-                {formatNumber(model.totalTokens)} Tokens • {model.sessionCount} {$i18n.sessionsCountSuffix}
+                {formatNumber(model.totalTokens)} Tokens · {model.sessionCount} {$i18n.sessionsCountSuffix}
                 {#if model.pricingStatus === 'priced' && model.costUsd !== undefined}
-                  • {formatUsd(model.costUsd)}{#if costSharePct >= 0.5} <span class="cost-share">({costSharePct.toFixed(0)}%)</span>{/if}
+                  · {formatUsd(model.costUsd)}{#if costSharePct >= 0.5} <span class="cost-share">({costSharePct.toFixed(0)}%)</span>{/if}
                 {:else if model.pricingNote}
-                  • {model.pricingNote === 'No LiteLLM pricing match.' || model.pricingNote === '未匹配 LiteLLM 价格表' ? $i18n.noPricingMatch : model.pricingNote}
+                  · {model.pricingNote === 'No LiteLLM pricing match.' || model.pricingNote === '未匹配 LiteLLM 价格表' ? $i18n.noPricingMatch : model.pricingNote}
                 {/if}
               </span>
             </div>
             <div class="bar-container">
-              <div class="bar" class:cost-mode={sortMode === 'cost'} style="width: {(metricVal / maxMetric) * 100}%"></div>
+              <div class="bar" style="width: {(metricVal / maxMetric) * 100}%; background: {barColor};"></div>
             </div>
           </div>
         {/each}
@@ -74,15 +82,10 @@
 
 <style>
   .analytical-card {
-    background: var(--surface-glass, var(--panel));
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    box-shadow: var(--shadow-elevated);
     flex: 1;
-    position: relative;
   }
   .analytical-card::before {
     content: '';
@@ -92,17 +95,17 @@
     right: 0;
     height: 1px;
     background: var(--edge-highlight);
-    opacity: 0.45;
+    opacity: 0.9;
+    pointer-events: none;
   }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    background: var(--surface-subtle);
   }
   .header-left {
     display: flex;
@@ -111,11 +114,10 @@
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
@@ -129,22 +131,24 @@
     background: var(--surface-subtle);
   }
   .sort-tab {
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
     color: var(--muted);
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 500;
     padding: 2px 9px;
     border-radius: 999px;
     cursor: pointer;
-    transition: background 140ms, color 140ms;
+    transition: background 140ms, color 140ms, border-color 140ms;
   }
   .sort-tab.active {
-    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
-    color: var(--text);
+    background: var(--pill-active-bg);
+    border-color: var(--pill-active-border);
+    color: var(--text-strong);
+    font-weight: 600;
   }
   .card-body {
-    padding: var(--spacing-md);
+    padding: 14px 16px 16px;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -157,7 +161,7 @@
   .model-item {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
   }
   .model-info {
     display: flex;
@@ -168,9 +172,10 @@
     font-size: 12px;
   }
   .model-name {
-    font-weight: 600;
-    color: var(--text);
+    font-weight: 500;
+    color: var(--text-strong);
     font-family: var(--code-font);
+    font-size: 11.5px;
     min-width: 0;
     word-break: break-word;
   }
@@ -180,37 +185,35 @@
     font-variant-numeric: tabular-nums;
   }
   .cost-share {
-    color: var(--accent-strong);
-    font-weight: 500;
+    color: var(--accent-text);
+    font-weight: 600;
   }
   .bar-container {
-    height: 7px;
-    background: var(--track-bg, var(--surface-line));
+    height: 6px;
+    background: var(--track-bg);
     border-radius: 999px;
     overflow: hidden;
   }
   .bar {
     height: 100%;
-    background: linear-gradient(90deg, var(--accent), var(--accent-emerald, var(--accent-strong)));
     border-radius: 999px;
-    transition: width 0.5s var(--ease-spring, ease);
-  }
-  .bar.cost-mode {
-    background: linear-gradient(90deg, var(--accent-emerald, var(--accent)), var(--warm));
+    opacity: 0.85;
+    transition: width 0.5s var(--ease-spring);
   }
   .expand-btn {
-    border: 1px dashed var(--line);
+    border: 1px dashed var(--line-strong);
     background: transparent;
     color: var(--muted);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     padding: 6px 12px;
     font-size: 11px;
     cursor: pointer;
-    transition: border-color 140ms, color 140ms;
+    transition: border-color 140ms, color 140ms, background 140ms;
   }
   .expand-btn:hover {
     border-color: var(--accent);
-    color: var(--text);
+    background: var(--surface-subtle);
+    color: var(--text-strong);
   }
   .empty-state {
     color: var(--muted);

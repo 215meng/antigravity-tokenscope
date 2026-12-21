@@ -8,11 +8,13 @@
   export let pricing: DashboardState['pricing'];
   export let monthlyUsage: PeriodUsageSummary = createEmptyPeriodUsage();
   export let todayUsage: PeriodUsageSummary = createEmptyPeriodUsage();
+  export let lastActivityAt: number | undefined = undefined;
+  $: _hasLastActivity = typeof lastActivityAt === 'number' && lastActivityAt > 0;
 </script>
 
 <section class="kpi-section">
   <div class="dual-focal-grid">
-    <div class="kpi-card focal-today">
+    <div class="kpi-card focal-today tech-corners">
       <div class="kpi-top-row">
         <span class="kpi-pill pill-today">{$i18n.todayFocus}</span>
         <span class="kpi-cost">{todayUsage.costUsd > 0 ? formatUsd(todayUsage.costUsd) : '$0.00'}</span>
@@ -25,7 +27,7 @@
       </div>
     </div>
 
-    <div class="kpi-card focal-month">
+    <div class="kpi-card focal-month tech-corners">
       <div class="kpi-top-row">
         <span class="kpi-pill pill-month">{$i18n.monthlyCumulative} {monthlyUsage.label || ''}</span>
         <span class="kpi-cost">{monthlyUsage.costUsd > 0 ? formatUsd(monthlyUsage.costUsd) : '$0.00'}</span>
@@ -80,7 +82,9 @@
     gap: 8px;
   }
   .kpi-card {
-    background: var(--surface-glass, rgba(255, 255, 255, 0.03));
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     padding: 10px 11px;
@@ -92,14 +96,10 @@
     position: relative;
     overflow: hidden;
     box-shadow: var(--shadow-elevated);
-    transition: border-color 180ms var(--ease-spring, ease);
+    transition: border-color 180ms var(--ease-spring);
   }
   .kpi-card:hover {
-    border-color: var(--line-hover, var(--line-strong));
-  }
-  .kpi-card.focal-today,
-  .kpi-card.focal-month {
-    padding: 11px;
+    border-color: var(--line-hover);
   }
   .kpi-card.focal-today::before,
   .kpi-card.focal-month::before {
@@ -110,45 +110,34 @@
     right: 0;
     height: 1px;
     background: var(--edge-highlight);
-    opacity: 0.7;
-  }
-  .kpi-card.focal-today {
-    background: linear-gradient(155deg, color-mix(in srgb, var(--accent) 11%, var(--panel)), var(--panel));
-    border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
-  }
-  .kpi-card.focal-month {
-    background: linear-gradient(155deg, color-mix(in srgb, var(--accent-strong) 9%, var(--panel)), var(--panel));
-    border-color: color-mix(in srgb, var(--accent-strong) 24%, var(--line));
+    opacity: 0.9;
   }
   .kpi-card.compact {
     padding: 8px 10px;
   }
   .kpi-value {
     font-size: 15px;
-    font-weight: 400;
-    color: var(--text);
-    font-family: var(--code-font);
+    font-weight: 600;
+    color: var(--text-strong);
+    font-family: var(--font-display);
     font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     line-height: 1.2;
   }
   .kpi-value.highlight-today {
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--accent);
-    text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 18%, transparent);
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--accent-text);
   }
   .kpi-value.highlight-month {
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--accent-strong);
-    text-shadow: 0 0 18px color-mix(in srgb, var(--accent-strong) 18%, transparent);
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--text-strong);
   }
   .kpi-label {
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 10.5px;
+    font-weight: 500;
     color: var(--muted);
-    letter-spacing: 0.04em;
   }
   .kpi-row {
     display: flex;
@@ -159,24 +148,22 @@
     align-items: center;
     justify-content: space-between;
     gap: 4px;
-    margin-bottom: 2px;
+    margin-bottom: 1px;
   }
   .kpi-pill {
     font-size: 10px;
     font-weight: 600;
-    letter-spacing: 0.03em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .pill-today { color: var(--accent); }
-  .pill-month { color: var(--accent-strong); }
+  .pill-today { color: var(--accent-text); }
+  .pill-month { color: var(--muted); }
   .kpi-cost {
     font-size: 10px;
-    color: var(--text);
+    color: var(--muted);
     font-family: var(--code-font);
     font-variant-numeric: tabular-nums;
-    opacity: 0.85;
     flex-shrink: 0;
   }
   .kpi-subline {
@@ -194,7 +181,7 @@
     font-size: 10px;
     color: var(--muted);
     text-align: center;
-    padding: 2px var(--spacing-xs) 0;
+    padding: 1px var(--spacing-xs) 0;
   }
 
   @media (max-width: 260px) {

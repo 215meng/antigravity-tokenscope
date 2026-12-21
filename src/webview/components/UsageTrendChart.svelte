@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ActivityHeatmapBin } from '../../types';
   import { formatCompact, formatUsd } from '../lib/formatters';
-  import { i18n, locale } from '../lib/i18n';
+  import { i18n } from '../lib/i18n';
 
   export let heatmap: ActivityHeatmapBin[];
 
@@ -13,11 +13,11 @@
   let hoveredIdx: number | null = null;
 
   const SVG_W = 680;
-  const SVG_H = 160;
-  const PAD_L = 46;
-  const PAD_R = 12;
-  const PAD_T = 14;
-  const PAD_B = 24;
+  const SVG_H = 176;
+  const PAD_L = 48;
+  const PAD_R = 14;
+  const PAD_T = 18;
+  const PAD_B = 26;
   const PLOT_W = SVG_W - PAD_L - PAD_R;
   const PLOT_H = SVG_H - PAD_T - PAD_B;
 
@@ -41,13 +41,26 @@
   function shortDate(dateStr: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
     const [, m, d] = dateStr.split('-').map(Number);
-    return $locale === 'en' ? `${m}/${d}` : `${m}/${d}`;
+    return `${m}/${d}`;
+  }
+
+  function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
+    if (points.length === 0) return '';
+    if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+    return points
+      .map((p, i) => {
+        if (i === 0) return `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+        const prev = points[i - 1];
+        const cx = (prev.x + p.x) / 2;
+        return `C ${cx.toFixed(1)} ${prev.y.toFixed(1)}, ${cx.toFixed(1)} ${p.y.toFixed(1)}, ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+      })
+      .join(' ');
   }
 
   $: bins = heatmap.slice(-rangeDays);
   $: values = bins.map((b) => getValue(b, metric));
   $: rawMax = Math.max(...values, 0);
-  $: yMax = metric === 'cacheHit' ? 100 : (rawMax > 0 ? rawMax * 1.12 : 1);
+  $: yMax = metric === 'cacheHit' ? 100 : (rawMax > 0 ? rawMax * 1.15 : 1);
 
   $: totalStat = metric === 'cacheHit'
     ? (() => {
@@ -64,21 +77,16 @@
     : (activeCount > 0 ? totalStat / activeCount : 0);
 
   $: slotW = bins.length > 0 ? PLOT_W / bins.length : PLOT_W;
-  $: barW = Math.max(2, Math.min(20, slotW * 0.62));
 
   $: chartPoints = bins.map((bin, idx) => {
     const val = values[idx] ?? 0;
-    const x = PAD_L + idx * slotW + slotW / 2;
+    const x = bins.length === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (idx * PLOT_W) / Math.max(bins.length - 1, 1);
     const ratio = Math.max(0, Math.min(1, val / yMax));
     const y = PAD_T + PLOT_H - ratio * PLOT_H;
-    const barH = Math.max(val > 0 ? 2 : 0, ratio * PLOT_H);
-    return { idx, bin, val, x, y, barH };
+    return { idx, bin, val, x, y };
   });
 
-  $: linePath = chartPoints
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(' ');
-
+  $: linePath = buildSmoothPath(chartPoints);
   $: areaPath = chartPoints.length > 0
     ? `${linePath} L ${chartPoints[chartPoints.length - 1].x.toFixed(1)} ${(PAD_T + PLOT_H).toFixed(1)} L ${chartPoints[0].x.toFixed(1)} ${(PAD_T + PLOT_H).toFixed(1)} Z`
     : '';
@@ -93,10 +101,13 @@
     : [0, Math.floor((bins.length - 1) / 3), Math.floor(((bins.length - 1) * 2) / 3), bins.length - 1];
 
   $: hoveredPoint = hoveredIdx !== null ? chartPoints[hoveredIdx] ?? null : null;
-  $: accentVar = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent)';
+  $: strokeStart = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent)';
+  $: strokeEnd = metric === 'cost' ? 'var(--accent)' : metric === 'cacheHit' ? 'var(--accent-indigo)' : 'var(--accent-indigo)';
+  $: valueColor = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent-text)';
+  $: tooltipLeftPct = hoveredPoint ? Math.min(82, Math.max(18, (hoveredPoint.x / SVG_W) * 100)) : 50;
 </script>
 
-<article class="analytical-card">
+<article class="analytical-card frosted-card">
   <div class="card-header">
     <div class="header-left">
       <h2 class="section-title">{$i18n.trendTitle}</h2>
@@ -120,7 +131,7 @@
   <div class="summary-strip">
     <div class="mini-stat">
       <span class="stat-label">{metric === 'cacheHit' ? $i18n.cacheHitLabel : $i18n.trendTotalLabel}</span>
-      <span class="stat-value" style="color: {accentVar};">{formatMetricValue(totalStat, metric)}</span>
+      <span class="stat-value" style="color: {valueColor};">{formatMetricValue(totalStat, metric)}</span>
     </div>
     <div class="mini-stat">
       <span class="stat-label">{$i18n.trendPeakLabel}</span>
@@ -130,77 +141,56 @@
       <span class="stat-label">{$i18n.trendAvgLabel}</span>
       <span class="stat-value">{formatMetricValue(avgStat, metric)}</span>
     </div>
+  </div>
+
+  <div class="chart-wrap">
     {#if hoveredPoint}
-      <div class="hover-readout">
-        <span class="readout-date">{hoveredPoint.bin.date}</span>
-        <span class="readout-val" style="color: {accentVar};">{formatMetricValue(hoveredPoint.val, metric)}</span>
-        <span class="readout-sub">
+      <div class="floating-tooltip" style="left: {tooltipLeftPct}%;">
+        <div class="tt-date">{hoveredPoint.bin.date}</div>
+        <div class="tt-val" style="color: {valueColor};">{formatMetricValue(hoveredPoint.val, metric)}</div>
+        <div class="tt-sub">
           {hoveredPoint.bin.messageCount} {$i18n.msgShort}
           {#if metric !== 'cost' && hoveredPoint.bin.costUsd > 0}
             · {formatUsd(hoveredPoint.bin.costUsd)}
           {/if}
-        </span>
+        </div>
       </div>
     {/if}
-  </div>
 
-  <div class="chart-wrap">
     <svg viewBox="0 0 {SVG_W} {SVG_H}" class="trend-svg" preserveAspectRatio="xMidYMid meet">
       <defs>
+        <linearGradient id="ts-trend-line" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stop-color={strokeStart} />
+          <stop offset="100%" stop-color={strokeEnd} />
+        </linearGradient>
         <linearGradient id="ts-trend-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color={accentVar} stop-opacity="0.24" />
-          <stop offset="100%" stop-color={accentVar} stop-opacity="0.01" />
+          <stop offset="0%" stop-color={strokeStart} stop-opacity="0.22" />
+          <stop offset="65%" stop-color={strokeEnd} stop-opacity="0.06" />
+          <stop offset="100%" stop-color={strokeEnd} stop-opacity="0" />
         </linearGradient>
       </defs>
 
       {#each yTicks as tick}
         <line x1={PAD_L} x2={SVG_W - PAD_R} y1={tick.y} y2={tick.y} class="grid-line" />
-        <text x={PAD_L - 6} y={tick.y + 3} class="axis-label y-label" text-anchor="end">{tick.label}</text>
+        <text x={PAD_L - 8} y={tick.y + 3} class="axis-label" text-anchor="end">{tick.label}</text>
       {/each}
 
-      {#if metric === 'cacheHit' && areaPath}
+      {#if areaPath}
         <path d={areaPath} fill="url(#ts-trend-fill)" />
-        <path d={linePath} fill="none" stroke={accentVar} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
-      {:else}
+        <path d={linePath} fill="none" stroke="url(#ts-trend-line)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      {/if}
+
+      {#if bins.length <= 31}
         {#each chartPoints as p}
-          {#if p.barH > 0}
-            <rect
-              x={p.x - barW / 2}
-              y={p.y}
-              width={barW}
-              height={p.barH}
-              rx="2"
-              fill={accentVar}
-              opacity={hoveredIdx === p.idx ? 1 : 0.72}
-              class="trend-bar"
-            />
-          {/if}
+          <circle cx={p.x} cy={p.y} r={hoveredIdx === p.idx ? 4.5 : 2} class="data-dot" class:active={hoveredIdx === p.idx} fill={hoveredIdx === p.idx ? strokeStart : 'var(--popover-bg)'} stroke={strokeStart} />
         {/each}
       {/if}
 
       {#if hoveredPoint}
-        <line
-          x1={hoveredPoint.x}
-          x2={hoveredPoint.x}
-          y1={PAD_T}
-          y2={PAD_T + PLOT_H}
-          class="cursor-line"
-        />
-        <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="3.5" fill={accentVar} stroke="var(--panel)" stroke-width="1.5" />
+        <line x1={hoveredPoint.x} x2={hoveredPoint.x} y1={PAD_T} y2={PAD_T + PLOT_H} class="crosshair-line" />
+        <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="7" fill={strokeStart} opacity="0.18" />
+        <circle cx={hoveredPoint.x} cy={hoveredPoint.y} r="3.5" fill={strokeStart} stroke="var(--popover-bg)" stroke-width="1.5" />
       {/if}
-
-      {#each chartPoints as p}
-        <rect
-          x={p.x - slotW / 2}
-          y={PAD_T}
-          width={slotW}
-          height={PLOT_H}
-          fill="transparent"
-          role="presentation"
-          on:mouseenter={() => hoveredIdx = p.idx}
-          on:mouseleave={() => hoveredIdx = null}
-        />
-      {/each}
 
       {#each xTickIndices as i}
         {#if chartPoints[i]}
@@ -209,20 +199,33 @@
           </text>
         {/if}
       {/each}
+
+      {#each chartPoints as p}
+        <rect
+          x={Math.max(PAD_L, p.x - slotW / 2)}
+          y={PAD_T}
+          width={Math.max(4, slotW)}
+          height={PLOT_H}
+          fill="transparent"
+          role="button"
+          tabindex="-1"
+          aria-label="{p.bin.date}: {formatMetricValue(p.val, metric)}"
+          on:mouseenter={() => hoveredIdx = p.idx}
+          on:mouseleave={() => hoveredIdx = null}
+          on:focus={() => hoveredIdx = p.idx}
+          on:blur={() => hoveredIdx = null}
+        />
+      {/each}
     </svg>
+    <div class="micro-ruler" aria-hidden="true"></div>
   </div>
 </article>
 
 <style>
   .analytical-card {
-    background: var(--surface-glass, var(--panel));
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    box-shadow: var(--shadow-elevated);
-    position: relative;
   }
   .analytical-card::before {
     content: '';
@@ -232,17 +235,17 @@
     right: 0;
     height: 1px;
     background: var(--edge-highlight);
-    opacity: 0.45;
+    opacity: 0.9;
+    pointer-events: none;
   }
   .card-header {
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--surface-line);
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
-    background: var(--surface-subtle);
+    gap: 10px;
   }
   .header-left {
     display: flex;
@@ -251,11 +254,10 @@
   }
   .section-title {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
-    color: var(--text);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
   }
   .card-meta {
     font-size: 11px;
@@ -275,98 +277,107 @@
     background: var(--surface-subtle);
   }
   .seg-btn {
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
     color: var(--muted);
-    font-size: 10px;
-    font-weight: 600;
-    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 9px;
     border-radius: 999px;
     cursor: pointer;
-    transition: background 140ms, color 140ms;
+    transition: background 140ms, color 140ms, border-color 140ms;
   }
   .seg-btn:hover {
-    color: var(--text);
+    color: var(--text-strong);
   }
   .seg-btn.active {
-    background: color-mix(in srgb, var(--accent) 18%, var(--panel));
-    color: var(--text);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+    background: var(--pill-active-bg);
+    border-color: var(--pill-active-border);
+    color: var(--text-strong);
+    font-weight: 600;
   }
   .summary-strip {
     display: flex;
     align-items: center;
-    gap: 18px;
-    padding: 10px var(--spacing-md) 0;
     flex-wrap: wrap;
-    min-height: 30px;
+    gap: 20px;
+    padding: 10px 16px 2px;
   }
   .mini-stat {
-    display: inline-flex;
+    display: flex;
     align-items: baseline;
     gap: 6px;
   }
   .stat-label {
-    font-size: 10px;
+    font-size: 11px;
     color: var(--muted);
-    letter-spacing: 0.04em;
   }
   .stat-value {
     font-size: 13px;
     font-weight: 600;
-    font-family: var(--code-font);
+    font-family: var(--font-display);
     font-variant-numeric: tabular-nums;
-    color: var(--text);
-  }
-  .hover-readout {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: baseline;
-    gap: 8px;
-    padding: 2px 10px;
-    border-radius: 999px;
-    background: var(--surface-subtle);
-    border: 1px solid var(--surface-line);
-    font-size: 11px;
-    font-family: var(--code-font);
-  }
-  .readout-date {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .readout-val {
-    font-weight: 700;
-  }
-  .readout-sub {
-    color: var(--muted);
-    font-size: 10px;
+    color: var(--text-strong);
   }
   .chart-wrap {
-    padding: 8px var(--spacing-md) var(--spacing-sm);
+    padding: 4px 14px 10px;
     width: 100%;
+    position: relative;
+  }
+  .floating-tooltip {
+    position: absolute;
+    top: 8px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    z-index: 10;
+    padding: 6px 10px;
+    border-radius: 9px;
+    background: var(--popover-bg);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--line-strong);
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    white-space: nowrap;
+  }
+  .tt-date {
+    font-size: 10px;
+    font-family: var(--code-font);
+    color: var(--muted);
+  }
+  .tt-val {
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .tt-sub {
+    font-size: 10.5px;
+    color: var(--muted);
   }
   .trend-svg {
     width: 100%;
     height: auto;
     display: block;
-    max-height: 180px;
   }
   .grid-line {
     stroke: var(--surface-line);
     stroke-width: 1;
+    stroke-dasharray: 2 4;
+  }
+  .crosshair-line {
+    stroke: var(--corner-tick);
+    stroke-width: 1;
     stroke-dasharray: 2 3;
   }
-  .cursor-line {
-    stroke: var(--line-hover);
-    stroke-width: 1;
-    stroke-dasharray: 3 3;
+  .data-dot {
+    stroke-width: 1.4;
+    transition: r 120ms ease;
   }
   .axis-label {
     fill: var(--muted);
-    font-size: 9.5px;
+    font-size: 10px;
     font-family: var(--code-font);
-  }
-  .trend-bar {
-    transition: opacity 120ms ease;
   }
 </style>
