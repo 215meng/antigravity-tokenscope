@@ -76,6 +76,15 @@ function escapeHtmlText(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+type CachedUiHtml = {
+  path: string;
+  mtimeMs: number;
+  size: number;
+  content: string;
+};
+
+const uiHtmlCache = new Map<string, CachedUiHtml>();
+
 async function readUiHtml(envVarName: string, defaultFileName: string, title: string): Promise<string> {
   const customPath = process.env[envVarName]?.trim();
   const candidates = customPath
@@ -84,8 +93,19 @@ async function readUiHtml(envVarName: string, defaultFileName: string, title: st
 
   for (const candidate of candidates) {
     try {
+      const stat = await fs.stat(candidate);
+      const cached = uiHtmlCache.get(defaultFileName);
+      if (cached && cached.path === candidate && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        return cached.content;
+      }
       const html = await fs.readFile(candidate, 'utf8');
       if (html.trim().length > 0) {
+        uiHtmlCache.set(defaultFileName, {
+          path: candidate,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          content: html
+        });
         return html;
       }
     } catch {
@@ -116,8 +136,13 @@ export async function startMcpServer(): Promise<void> {
     logger
   );
 
-  // Load persisted snapshot state quickly without blocking MCP stdio handshake or first UI render on 500+ session scans.
+  // Connect stdio transport first so initialize / tools/list respond immediately;
+  // load persisted snapshots asynchronously and defer warm-start background export by 3s.
+  const WARM_START_SYNC_DELAY_MS = 3000;
   let backgroundSyncInFlight = false;
+  let backgroundSyncTimer: NodeJS.Timeout | null = null;
+  let initPromise: Promise<void> | null = null;
+
   const triggerBackgroundSync = (coldStart: boolean): void => {
     if (backgroundSyncInFlight) {
       return;
@@ -136,21 +161,33 @@ export async function startMcpServer(): Promise<void> {
       });
   };
 
-  const initPromise = service
-    .initialize({ skipInitialSync: true })
-    .then(() => {
-      const current = service.getDashboardState();
-      triggerBackgroundSync(current.sessions.length === 0);
-    })
-    .catch((error) => {
-      const message = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`[TokenMonitorMCP] Background initialization failed: ${message}\n`);
-    });
+  const ensureInitialized = (): Promise<void> => {
+    if (!initPromise) {
+      initPromise = service
+        .initialize({ skipInitialSync: true })
+        .then(() => {
+          const current = service.getDashboardState();
+          if (current.sessions.length === 0) {
+            triggerBackgroundSync(true);
+          } else if (!backgroundSyncTimer) {
+            backgroundSyncTimer = setTimeout(() => {
+              backgroundSyncTimer = null;
+              triggerBackgroundSync(false);
+            }, WARM_START_SYNC_DELAY_MS);
+          }
+        })
+        .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          process.stderr.write(`[TokenMonitorMCP] Background initialization failed: ${message}\n`);
+        });
+    }
+    return initPromise;
+  };
 
   const server = new Server(
     {
       name: 'antigravity-token-monitor',
-      version: '1.4.0'
+      version: '1.4.1'
     },
     {
       capabilities: {
@@ -354,7 +391,7 @@ export async function startMcpServer(): Promise<void> {
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    await initPromise;
+    await ensureInitialized();
     const toolName = request.params.name;
     if (
       toolName === 'open_token_dashboard' ||
@@ -380,6 +417,10 @@ export async function startMcpServer(): Promise<void> {
   });
 
   const shutdown = async () => {
+    if (backgroundSyncTimer) {
+      clearTimeout(backgroundSyncTimer);
+      backgroundSyncTimer = null;
+    }
     service.dispose();
     await server.close().catch(() => {});
     process.exit(0);
@@ -391,6 +432,11 @@ export async function startMcpServer(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   process.stderr.write(`[TokenMonitorMCP] Server started (dataDir=${dataDir})\n`);
+
+  // Kick off snapshot hydration asynchronously after stdio handshake is live.
+  setImmediate(() => {
+    void ensureInitialized();
+  });
 }
 
 if (require.main === module) {

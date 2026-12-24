@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-24
+
+### Performance
+- **Faster MCP Cold-Start Handshake**: Reordered `src/mcp/server.ts` so `server.connect(transport)` completes before asynchronous snapshot hydration (`setImmediate`), ensuring `initialize`, `tools/list`, and `resources/list` respond immediately.
+- **Deferred Warm-Start Background Sync**: Delayed warm-start background `exportNow()` by `3s` (with clean timer disposal on shutdown) so Antigravity startup no longer contends for CPU and disk I/O with initial session export.
+- **UI HTML Bundle Caching**: Added `path + mtimeMs + size` in-memory caching inside `readUiHtml()` to avoid repeatedly reading ~1 MiB single-file HTML bundles from disk.
+
 ## [1.4.0] - 2026-12-21
 
 ### Changed
