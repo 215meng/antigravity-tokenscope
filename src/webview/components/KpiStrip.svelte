@@ -35,6 +35,38 @@
 
   $: spark7 = buildSparkPath(heatmap.slice(-14), 120, 38);
   $: spark30 = buildSparkPath(heatmap.slice(-30), 120, 38);
+
+  // 今日 vs 昨日环比
+  $: yesterdayTokens = heatmap.length >= 2 ? (heatmap[heatmap.length - 2]?.totalTokens ?? 0) : 0;
+  $: todayDeltaPct = yesterdayTokens > 0
+    ? ((todayUsage.totalTokens - yesterdayTokens) / yesterdayTokens) * 100
+    : null;
+
+  // 连续活跃天数（Streak）
+  $: streakDays = (() => {
+    let streak = 0;
+    for (let i = heatmap.length - 1; i >= 0; i -= 1) {
+      if ((heatmap[i]?.totalTokens ?? 0) > 0) {
+        streak += 1;
+      } else if (i === heatmap.length - 1) {
+        // 今日尚未产生调用时允许从昨日继续算连续活跃
+        continue;
+      } else {
+        break;
+      }
+    }
+    return streak;
+  })();
+
+  // 月末预估费用（Burn Rate）
+  $: projectedMonthCost = (() => {
+    if (monthlyUsage.costUsd <= 0 || monthlyUsage.activeDays < 2) return null;
+    const now = new Date();
+    const dayOfMonth = Math.max(1, now.getDate());
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    if (dayOfMonth >= daysInMonth) return null;
+    return (monthlyUsage.costUsd / dayOfMonth) * daysInMonth;
+  })();
 </script>
 
 <section class="hero-overview">
@@ -42,7 +74,14 @@
     <article class="focal-card frosted-card tech-corners focal-today">
       <div class="focal-top">
         <span class="focal-badge">{$i18n.todayFocus} <span class="badge-date">· {todayUsage.label || $i18n.todayLabel}</span></span>
-        <span class="cost-chip chip-today">{todayUsage.costUsd > 0 ? formatUsd(todayUsage.costUsd) : '$0.00'}</span>
+        <div class="badge-right">
+          {#if todayDeltaPct !== null}
+            <span class="delta-chip" class:up={todayDeltaPct > 0} class:down={todayDeltaPct < 0}>
+              {todayDeltaPct >= 0 ? '↑' : '↓'}{Math.abs(todayDeltaPct).toFixed(0)}%
+            </span>
+          {/if}
+          <span class="cost-chip chip-today">{todayUsage.costUsd > 0 ? formatUsd(todayUsage.costUsd) : '$0.00'}</span>
+        </div>
       </div>
       <div class="focal-main-row">
         <div class="focal-value-col">
@@ -74,7 +113,12 @@
     <article class="focal-card frosted-card tech-corners focal-month">
       <div class="focal-top">
         <span class="focal-badge">{$i18n.monthlyCumulative} <span class="badge-date">· {monthlyUsage.label || ''}</span></span>
-        <span class="cost-chip chip-month">{monthlyUsage.costUsd > 0 ? formatUsd(monthlyUsage.costUsd) : '$0.00'}</span>
+        <div class="badge-right">
+          {#if streakDays >= 2}
+            <span class="streak-chip">{$i18n.streakLabel(streakDays)}</span>
+          {/if}
+          <span class="cost-chip chip-month">{monthlyUsage.costUsd > 0 ? formatUsd(monthlyUsage.costUsd) : '$0.00'}</span>
+        </div>
       </div>
       <div class="focal-main-row">
         <div class="focal-value-col">
@@ -84,6 +128,10 @@
             {#if monthlyUsage.dailyAvgTokens > 0}
               <span class="dot">·</span>
               <span>{$i18n.dailyAvgPrefix} {formatNumber(monthlyUsage.dailyAvgTokens)}</span>
+            {/if}
+            {#if projectedMonthCost !== null}
+              <span class="dot">·</span>
+              <span>{$i18n.monthProjectionPrefix} {formatUsd(projectedMonthCost)}</span>
             {/if}
             <span class="dot">·</span>
             <span>{formatNumber(monthlyUsage.messageCount)} {$i18n.messagesShort}</span>
@@ -183,6 +231,39 @@
     font-family: var(--code-font);
     font-weight: 400;
     opacity: 0.82;
+  }
+  .badge-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .delta-chip,
+  .streak-chip {
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-family: var(--code-font);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid var(--surface-line);
+    background: var(--surface-subtle);
+    color: var(--muted);
+  }
+  .delta-chip.up {
+    color: var(--warm);
+    border-color: color-mix(in srgb, var(--warm) 30%, transparent);
+    background: color-mix(in srgb, var(--warm) 10%, transparent);
+  }
+  .delta-chip.down {
+    color: var(--accent-emerald);
+    border-color: color-mix(in srgb, var(--accent-emerald) 30%, transparent);
+    background: color-mix(in srgb, var(--accent-emerald) 10%, transparent);
+  }
+  .streak-chip {
+    color: var(--accent-text);
+    border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
   .cost-chip {
     padding: 2px 9px;

@@ -48,7 +48,7 @@ export function createMonitorConfig(overrides: Partial<MonitorConfig> = {}): Mon
     sessionRoot,
     debug: overrides.debug ?? false,
     pollIntervalMs: validateTimeConfig('pollIntervalMs', overrides.pollIntervalMs ?? 60000, 60000),
-    historyLimit: overrides.historyLimit ?? 120,
+    historyLimit: overrides.historyLimit ?? 24,
     maxFileBytes,
     useRpcExport: overrides.useRpcExport ?? true,
     exportStepsJsonl: overrides.exportStepsJsonl ?? false,

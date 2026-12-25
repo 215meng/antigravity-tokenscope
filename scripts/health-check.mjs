@@ -341,12 +341,22 @@ export function runHealthCheck(options = {}) {
   let recentEstimated = 0;
   let recentRpc = 0;
   let recentFilesystem = 0;
+  let activeUuidLabelCount = 0;
+  let totalSnapshots = 0;
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   const modelStats = new Map();
 
   for (const sess of sessionList) {
+    totalSnapshots += Array.isArray(sess?.snapshots) ? sess.snapshots.length : 0;
     if (sess?.lifecycle?.status === 'archived') archivedCount += 1;
-    else activeCount += 1;
+    else {
+      activeCount += 1;
+      const lbl = typeof sess?.latest?.label === 'string' ? sess.latest.label.trim() : '';
+      if (!lbl || uuidRegex.test(lbl)) {
+        activeUuidLabelCount += 1;
+      }
+    }
 
     const latest = sess?.latest;
     if (!latest) continue;
@@ -439,8 +449,16 @@ export function runHealthCheck(options = {}) {
     }
   }
 
+  // 5. Storage & native metadata DB health
+  const stateFilePath = path.join(dataDir, 'monitor-state.json');
+  const stateFileBytes = fs.existsSync(stateFilePath) ? fs.statSync(stateFilePath).size : 0;
+  const summariesDbPath = path.join(sessionRoot, 'conversation_summaries.db');
+  const summariesDbExists = fs.existsSync(summariesDbPath);
+  const activeReadablePct = activeCount > 0 ? Number((((activeCount - activeUuidLabelCount) / activeCount) * 100).toFixed(1)) : 100;
+
   const estimatedRatio = recent30dCount > 0 ? recentEstimated / recent30dCount : 0;
   const dedupSizeMiB = dedupIndex.sizeBytes / (1024 * 1024);
+  const stateSizeMiB = stateFileBytes / (1024 * 1024);
   const hasFailures =
     !versionCheck.ok
     || corruptFiles.length > 0
@@ -485,6 +503,13 @@ export function runHealthCheck(options = {}) {
     dedupIndex: {
       ...dedupIndex,
       sizeMiB: Number(dedupSizeMiB.toFixed(2))
+    },
+    storage: {
+      stateSizeMiB: Number(stateSizeMiB.toFixed(2)),
+      totalSnapshots,
+      summariesDbExists,
+      activeUuidLabelCount,
+      activeReadablePct
     }
   };
 }
@@ -543,6 +568,11 @@ function printHumanReport(r) {
       ? `${r.dedupIndex.versionFile} (schema v${r.dedupIndex.schemaVersion}), ${r.dedupIndex.indexedSessions} 会话, ${r.dedupIndex.sizeMiB} MiB` +
         (r.dedupIndex.hasLegacyV1 && r.dedupIndex.versionFile === 'v2' ? ' (存在旧版 v1 索引，下次 reset 或可安全清理)' : '')
       : '尚未生成 (首次刷新后自动创建)'));
+
+  if (r.storage) {
+    const storageOk = r.storage.stateSizeMiB < 3.0 && r.storage.totalSnapshots < 10000;
+    console.log(`${statusTag(storageOk, true)} 6. 存储与元数据健康: monitor-state.json ${r.storage.stateSizeMiB} MiB | 快照 ${r.storage.totalSnapshots} 条 | 落盘可读标题 ${r.storage.activeReadablePct}% (裸UUID ${r.storage.activeUuidLabelCount}) | summariesDB=${r.storage.summariesDbExists ? '有' : '无'}`);
+  }
   console.log(`----------------------------------------------------------`);
   console.log(`巡检完成，耗时 ${r.elapsedMs} ms`);
 }

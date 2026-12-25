@@ -26,7 +26,7 @@ describe('core/config', () => {
     const config = createMonitorConfig();
     expect(config.sessionRoot).toBe(getDefaultSessionRoot());
     expect(config.pollIntervalMs).toBe(60000);
-    expect(config.historyLimit).toBe(120);
+    expect(config.historyLimit).toBe(24);
     expect(config.maxFileBytes).toBe(50 * 1024 * 1024);
     expect(config.useRpcExport).toBe(true);
     expect(config.exportStepsJsonl).toBe(false);

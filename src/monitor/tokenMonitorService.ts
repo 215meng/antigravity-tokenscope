@@ -6,16 +6,26 @@ import type { MonitorDisposable, MonitorLogger } from '../core/types';
 import { resolveParsePlan } from './sourceResolver';
 import { AntigravitySessionParser, formatLocalDateKey } from '../parser/antigravitySessionParser';
 import { TrajectoryExporter } from '../rpc/trajectoryExporter';
+import {
+  isUuidLabel,
+  loadConversationSummariesIndex,
+  resolveConversationLabel,
+  type ConversationSummariesIndex
+} from '../rpc/conversationSummariesReader';
 import { RpcArtifactStore } from '../storage/rpcArtifactStore';
-import { SnapshotStore } from '../storage/snapshotStore';
+import { SnapshotStore, type StorageDiskStats } from '../storage/snapshotStore';
 import {
   ActivityHeatmapBin,
   DashboardAnalytics,
+  DashboardDiagnostics,
+  DashboardSession,
   DashboardState,
   PersistedState,
   PersistedSessionState,
   RpcArtifactManifest,
   SessionLifecycle,
+  SessionQueryParams,
+  SessionQueryResult,
   SessionSnapshot,
   SessionTotals,
   SourceBreakdown,
@@ -24,7 +34,8 @@ import {
   TokenMode,
   TokenSource,
   ModelUsageBreakdown,
-  RpcCoverageBreakdown
+  RpcCoverageBreakdown,
+  WorkspaceUsageBreakdown
 } from '../types';
 import { SessionScanner } from './sessionScanner';
 import { SessionUsageCalculator } from './sessionUsageCalculator';
@@ -89,14 +100,24 @@ export class TokenMonitorService implements MonitorDisposable {
   private readonly pricingCatalog = new LiteLlmPricingCatalog();
   private pricingState: PricingState = {};
   private stateVersion = 0;
+  private diskStats: StorageDiskStats & { dedupIndexBytes: number } = {
+    stateFileBytes: 0,
+    archiveFileCount: 0,
+    archiveTotalBytes: 0,
+    dedupIndexBytes: 0
+  };
   private cachedDashboardBase?: {
     version: number;
     lastExportedCount: number;
+    lastExportAt?: number;
+    summariesCount: number;
+    summariesDbAvailable: boolean;
     dateKey: string;
     sessions: DashboardState['sessions'];
     summary: DashboardState['summary'];
     pricing: DashboardState['pricing'];
     analytics: DashboardState['analytics'];
+    diagnostics: DashboardDiagnostics;
   };
 
   private static readonly EMIT_DEBOUNCE_MS = 150;
@@ -119,6 +140,7 @@ export class TokenMonitorService implements MonitorDisposable {
 
   async initialize(options?: { waitForInitialSync?: boolean; skipInitialSync?: boolean }): Promise<void> {
     this.state = normalizePersistedState(await this.store.load());
+    await this.refreshDiskStats();
     this.bumpStateVersion();
     this.stopTimer();
     this.stopExportTimer();
@@ -153,31 +175,88 @@ export class TokenMonitorService implements MonitorDisposable {
     };
   }
 
+  private async refreshDiskStats(): Promise<void> {
+    try {
+      const storeStats = await this.store.getDiskStats();
+      const dedupPath = path.join(this.configProvider().sessionRoot, '.token-monitor', 'dedup-index.v2.json');
+      let dedupIndexBytes = 0;
+      try {
+        const st = await fsp.stat(dedupPath);
+        if (st.isFile()) {
+          dedupIndexBytes = st.size;
+        }
+      } catch {
+        dedupIndexBytes = 0;
+      }
+      this.diskStats = {
+        ...storeStats,
+        dedupIndexBytes
+      };
+    } catch {
+      // Non-fatal diagnostics failure
+    }
+  }
+
   getDashboardState(): DashboardState {
+    const config = this.configProvider();
     const todayDateKey = formatLocalDateKey(Date.now());
+    const summariesIndex = loadConversationSummariesIndex(config.sessionRoot);
     let base = this.cachedDashboardBase;
     if (
       !base
       || base.version !== this.stateVersion
       || base.lastExportedCount !== this.lastExportedCount
+      || base.lastExportAt !== this.lastExportAt
+      || base.summariesCount !== summariesIndex.byId.size
+      || base.summariesDbAvailable !== summariesIndex.dbAvailable
       || base.dateKey !== todayDateKey
     ) {
-      const sessions = Object.values(this.state.sessions)
-        .map((session) => toDashboardSession(session))
-        .sort(compareDashboardSessions);
-      const activeSessions = sessions.filter((session) => session.status === 'active');
-      const archivedSessions = sessions.filter((session) => session.status === 'archived');
       const analyticsBundle = buildDashboardAnalytics(
         this.state.sessions,
         this.lastExportedCount,
+        this.lastExportAt,
         this.pricingState.snapshot,
         this.pricingState.error,
-        (model) => this.pricingCatalog.resolveModelPricing(model)
+        (model) => this.pricingCatalog.resolveModelPricing(model),
+        summariesIndex
       );
+
+      const sessions = Object.values(this.state.sessions)
+        .map((session) => toDashboardSession(
+          session,
+          summariesIndex,
+          analyticsBundle.avgCostPerToken,
+          (model) => this.pricingCatalog.resolveModelPricing(model)
+        ))
+        .sort(compareDashboardSessions);
+
+      attachSubagentRollups(sessions);
+      const workspaceUsage = buildWorkspaceUsage(sessions);
+      analyticsBundle.analytics.workspaceUsage = workspaceUsage;
+
+      const activeSessions = sessions.filter((session) => session.status === 'active');
+      const archivedSessions = sessions.filter((session) => session.status === 'archived');
+      const readableActiveCount = activeSessions.filter((s) => !isUuidLabel(s.label)).length;
+      const titleCoveragePct = activeSessions.length > 0
+        ? Number(((readableActiveCount / activeSessions.length) * 100).toFixed(1))
+        : 100;
+      const totalSnapshots = Object.values(this.state.sessions).reduce(
+        (sum, s) => sum + (s.snapshots?.length ?? 0),
+        0
+      );
+
+      const pricingSource: DashboardDiagnostics['pricingSource'] = analyticsBundle.pricing.pricedModelCount === 0
+        ? 'unavailable'
+        : this.pricingState.snapshot
+          ? (analyticsBundle.pricing.unpricedModelCount > 0 ? 'mixed' : 'litellm')
+          : 'baseline';
 
       base = {
         version: this.stateVersion,
         lastExportedCount: this.lastExportedCount,
+        lastExportAt: this.lastExportAt,
+        summariesCount: summariesIndex.byId.size,
+        summariesDbAvailable: summariesIndex.dbAvailable,
         dateKey: todayDateKey,
         sessions,
         summary: {
@@ -190,17 +269,26 @@ export class TokenMonitorService implements MonitorDisposable {
           estimatedSessionCount: sessions.filter((session) => session.mode === 'estimated').length
         },
         pricing: analyticsBundle.pricing,
-        analytics: analyticsBundle.analytics
+        analytics: analyticsBundle.analytics,
+        diagnostics: {
+          stateFileBytes: this.diskStats.stateFileBytes,
+          dedupIndexBytes: this.diskStats.dedupIndexBytes,
+          archiveFileCount: this.diskStats.archiveFileCount,
+          titleCoveragePct,
+          totalSnapshots,
+          summariesDbAvailable: summariesIndex.dbAvailable,
+          pricingSource
+        }
       };
       this.cachedDashboardBase = base;
     }
 
     return {
-      rootPath: this.configProvider().sessionRoot,
+      rootPath: config.sessionRoot,
       config: {
-        useRpcExport: this.configProvider().useRpcExport,
-        exportStepsJsonl: this.configProvider().exportStepsJsonl,
-        pollIntervalMs: this.configProvider().pollIntervalMs
+        useRpcExport: config.useRpcExport,
+        exportStepsJsonl: config.exportStepsJsonl,
+        pollIntervalMs: config.pollIntervalMs
       },
       lastPollAt: this.state.lastPollAt,
       syncStatus: this.running ? 'running' : this.lastError ? 'error' : 'idle',
@@ -218,7 +306,118 @@ export class TokenMonitorService implements MonitorDisposable {
       sessions: base.sessions,
       summary: base.summary,
       pricing: base.pricing,
-      analytics: base.analytics
+      analytics: base.analytics,
+      diagnostics: {
+        ...base.diagnostics,
+        stateFileBytes: this.diskStats.stateFileBytes,
+        dedupIndexBytes: this.diskStats.dedupIndexBytes,
+        archiveFileCount: this.diskStats.archiveFileCount
+      }
+    };
+  }
+
+  querySessions(params: SessionQueryParams = {}): SessionQueryResult {
+    const state = this.getDashboardState();
+    const allSessions = state.sessions;
+
+    const wsCounts = new Map<string, { name: string; count: number }>();
+    const modelCounts = new Map<string, number>();
+    for (const s of allSessions) {
+      if (s.workspaceUri && s.workspaceName) {
+        const prev = wsCounts.get(s.workspaceUri) ?? { name: s.workspaceName, count: 0 };
+        prev.count += 1;
+        wsCounts.set(s.workspaceUri, prev);
+      }
+      const list = s.models && s.models.length > 0 ? s.models : (s.primaryModel ? [s.primaryModel] : []);
+      for (const m of list) {
+        modelCounts.set(m, (modelCounts.get(m) ?? 0) + 1);
+      }
+    }
+
+    const filter = params.filter ?? 'all';
+    const viewMode = params.viewMode ?? 'flat';
+    const query = (params.query ?? '').trim().toLowerCase();
+    const workspaceFilter = (params.workspace ?? '').trim().toLowerCase();
+    const modelFilter = (params.model ?? '').trim().toLowerCase();
+    const hideSubagents = params.hideSubagents === true || viewMode === 'grouped';
+    const sortKey = params.sortKey ?? 'recent';
+    const sortDesc = params.sortDesc !== false;
+    const pageSize = Math.max(1, Math.min(100, Math.trunc(params.pageSize ?? 20)));
+
+    const filtered = allSessions.filter((s) => {
+      if (filter === 'active' && s.status !== 'active') return false;
+      if (filter === 'archived' && s.status !== 'archived') return false;
+      if (filter === 'reported' && s.mode !== 'reported') return false;
+      if (filter === 'estimated' && s.mode !== 'estimated') return false;
+      if (hideSubagents && s.isSubagent) return false;
+      if (workspaceFilter) {
+        if (workspaceFilter === '__none__') {
+          if (s.workspaceUri) return false;
+        } else if ((s.workspaceUri ?? '').toLowerCase() !== workspaceFilter) {
+          return false;
+        }
+      }
+      if (modelFilter) {
+        const models = s.models ?? (s.primaryModel ? [s.primaryModel] : []);
+        if (!models.some((m) => m.toLowerCase() === modelFilter)) {
+          return false;
+        }
+      }
+      if (query) {
+        const haystack = [
+          s.label,
+          s.sessionId,
+          s.workspaceName ?? '',
+          s.primaryModel ?? '',
+          ...(s.models ?? [])
+        ].join(' ').toLowerCase();
+        if (!haystack.includes(query)) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const sorted = [...filtered].sort((a, b) => {
+      const useRollup = viewMode === 'grouped';
+      let diff = 0;
+      if (sortKey === 'total') {
+        const va = useRollup ? (a.rollupTokens ?? a.latest.totalTokens) : a.latest.totalTokens;
+        const vb = useRollup ? (b.rollupTokens ?? b.latest.totalTokens) : b.latest.totalTokens;
+        diff = va - vb;
+      } else if (sortKey === 'cost') {
+        const va = useRollup ? (a.rollupCostUsd ?? a.costUsd ?? 0) : (a.costUsd ?? 0);
+        const vb = useRollup ? (b.rollupCostUsd ?? b.costUsd ?? 0) : (b.costUsd ?? 0);
+        diff = va - vb;
+      } else if (sortKey === 'messages') {
+        diff = a.messageCount - b.messageCount;
+      } else if (sortKey === 'delta') {
+        diff = a.latestDelta.totalTokens - b.latestDelta.totalTokens;
+      } else if (sortKey === 'cacheHit') {
+        diff = (a.cacheHitRate ?? -1) - (b.cacheHitRate ?? -1);
+      } else {
+        diff = a.lastModifiedMs - b.lastModifiedMs;
+      }
+      return sortDesc ? -diff : diff;
+    });
+
+    const totalFiltered = sorted.length;
+    const totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+    const page = Math.max(1, Math.min(totalPages, Math.trunc(params.page ?? 1)));
+    const start = (page - 1) * pageSize;
+
+    return {
+      items: sorted.slice(start, start + pageSize),
+      totalFiltered,
+      totalSessions: allSessions.length,
+      page,
+      pageSize,
+      workspaceOptions: Array.from(wsCounts.entries())
+        .map(([uri, meta]) => ({ uri, name: meta.name, count: meta.count }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      modelOptions: Array.from(modelCounts.entries())
+        .map(([model, count]) => ({ model, count }))
+        .sort((a, b) => b.count - a.count || a.model.localeCompare(b.model))
     };
   }
 
@@ -472,6 +671,7 @@ export class TokenMonitorService implements MonitorDisposable {
           this.bumpStateVersion();
           this.log(`Refresh completed: trackedSessions=${Object.keys(dedupResult.sessions).length} capturedAt=${capturedAt}.`);
           await this.store.save(this.state);
+          await this.refreshDiskStats();
         }
     } catch (error) {
       const originalError = error instanceof Error ? error : new Error(String(error));
@@ -791,26 +991,190 @@ function appendSnapshot(existing: SessionSnapshot[], next: SessionSnapshot, hist
   return [...existing, next].slice(-historyLimit);
 }
 
-function toDashboardSession(session: PersistedSessionState) {
-  const source = session.latest.source ?? 'filesystem';
+function computePromptCacheHitRate(inputTokens: number, cacheReadTokens: number): number {
+  const denom = Math.max(0, inputTokens) + Math.max(0, cacheReadTokens);
+  if (denom <= 0) {
+    return 0;
+  }
+  return Number(((Math.max(0, cacheReadTokens) / denom) * 100).toFixed(1));
+}
+
+function toDashboardSession(
+  session: PersistedSessionState,
+  summariesIndex: ConversationSummariesIndex,
+  avgCostPerToken: number,
+  resolvePricing: (model: string) => ReturnType<LiteLlmPricingCatalog['resolveModelPricing']>
+): DashboardSession {
+  const latest = session.latest;
+  const source = latest.source ?? 'filesystem';
   const latestDelta = currentLatestDelta(session);
+  const { label, meta } = resolveConversationLabel(latest.label, latest.sessionId, summariesIndex);
+
+  const modelTokenEntries = new Map<string, number>();
+  let costUsd = 0;
+  let hasPricedBreakdown = false;
+
+  if (latest.modelBreakdowns && Object.keys(latest.modelBreakdowns).length > 0) {
+    for (const [rawModel, mb] of Object.entries(latest.modelBreakdowns)) {
+      if (mb.totalTokens <= 0) continue;
+      const canonical = canonicalizeModelId(rawModel);
+      modelTokenEntries.set(canonical, (modelTokenEntries.get(canonical) ?? 0) + mb.totalTokens);
+      const pricing = resolvePricing(canonical);
+      const costRes = calculateModelCost(mb, pricing, '');
+      if (costRes.pricingStatus === 'priced' && costRes.costUsd !== undefined) {
+        costUsd += costRes.costUsd;
+        hasPricedBreakdown = true;
+      } else if (avgCostPerToken > 0) {
+        costUsd += mb.totalTokens * avgCostPerToken;
+      }
+    }
+  } else if (latest.modelTotals && Object.keys(latest.modelTotals).length > 0) {
+    for (const [rawModel, tok] of Object.entries(latest.modelTotals)) {
+      if (tok <= 0) continue;
+      const canonical = canonicalizeModelId(rawModel);
+      modelTokenEntries.set(canonical, (modelTokenEntries.get(canonical) ?? 0) + tok);
+    }
+  }
+
+  if (!hasPricedBreakdown && costUsd === 0 && latest.totalTokens > 0 && avgCostPerToken > 0) {
+    costUsd = latest.totalTokens * avgCostPerToken;
+  }
+
+  const sortedModels = Array.from(modelTokenEntries.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([model]) => model);
 
   return {
-    sessionId: session.latest.sessionId,
-    label: session.latest.label,
-    filePath: session.latest.filePath,
-    lastModifiedMs: session.latest.lastModifiedMs,
+    sessionId: latest.sessionId,
+    label,
+    filePath: latest.filePath,
+    lastModifiedMs: latest.lastModifiedMs,
     status: session.lifecycle.status,
     lastSeenAt: session.lifecycle.lastSeenAt,
     archivedAt: session.lifecycle.archivedAt,
-    mode: session.latest.mode,
+    mode: latest.mode,
     source,
-    messageCount: session.latest.messageCount ?? 0,
-    latest: totalsOnly(session.latest),
+    messageCount: latest.messageCount ?? 0,
+    latest: totalsOnly(latest),
     latestDelta: totalsOnly(latestDelta),
     recentTotals: session.snapshots.slice(-12).map((snapshot) => snapshot.totalTokens),
-    snapshotCount: session.snapshots.length
+    snapshotCount: session.snapshots.length,
+    costUsd: Number(costUsd.toFixed(6)),
+    cacheHitRate: computePromptCacheHitRate(latest.inputTokens, latest.cacheReadTokens),
+    primaryModel: sortedModels[0],
+    models: sortedModels.slice(0, 5),
+    ...(meta?.workspaceUri ? { workspaceUri: meta.workspaceUri } : {}),
+    ...(meta?.workspaceName ? { workspaceName: meta.workspaceName } : {}),
+    ...(meta?.projectId ? { projectId: meta.projectId } : {}),
+    ...(meta?.parentConversationId ? { parentSessionId: meta.parentConversationId } : {}),
+    ...(meta?.isSubagent ? { isSubagent: true } : {}),
+    ...(meta?.agentName ? { agentName: meta.agentName } : {}),
+    ...(meta?.nestingDepth ? { nestingDepth: meta.nestingDepth } : {}),
+    ...(meta?.hostStatus ? { hostStatus: meta.hostStatus } : {})
   };
+}
+
+function attachSubagentRollups(sessions: DashboardSession[]): void {
+  const byId = new Map<string, DashboardSession>();
+  for (const s of sessions) {
+    byId.set(s.sessionId, s);
+  }
+
+  // 解析每个会话最顶层的祖先主会话
+  const rootMap = new Map<string, string>();
+  const resolveRootId = (sessionId: string): string => {
+    const cached = rootMap.get(sessionId);
+    if (cached) return cached;
+    const visited = new Set<string>([sessionId]);
+    let cursor = byId.get(sessionId);
+    while (cursor?.parentSessionId && byId.has(cursor.parentSessionId) && !visited.has(cursor.parentSessionId)) {
+      visited.add(cursor.parentSessionId);
+      cursor = byId.get(cursor.parentSessionId);
+    }
+    const rootId = cursor?.sessionId ?? sessionId;
+    rootMap.set(sessionId, rootId);
+    return rootId;
+  };
+
+  const agg = new Map<string, { count: number; tokens: number; cost: number }>();
+  for (const s of sessions) {
+    const rootId = resolveRootId(s.sessionId);
+    const entry = agg.get(rootId) ?? { count: 0, tokens: 0, cost: 0 };
+    if (rootId !== s.sessionId) {
+      entry.count += 1;
+    }
+    entry.tokens += s.latest.totalTokens;
+    entry.cost += s.costUsd ?? 0;
+    agg.set(rootId, entry);
+  }
+
+  for (const s of sessions) {
+    const entry = agg.get(s.sessionId);
+    if (entry && entry.count > 0) {
+      s.subagentCount = entry.count;
+      s.rollupTokens = entry.tokens;
+      s.rollupCostUsd = Number(entry.cost.toFixed(6));
+    }
+  }
+}
+
+function buildWorkspaceUsage(sessions: DashboardSession[]): WorkspaceUsageBreakdown[] {
+  const buckets = new Map<string, {
+    workspaceUri: string;
+    workspaceName: string;
+    totalTokens: number;
+    costUsd: number;
+    sessionCount: number;
+    topLevelSessionCount: number;
+    subagentSessionCount: number;
+    inputTokens: number;
+    cacheReadTokens: number;
+    lastModifiedMs: number;
+  }>();
+
+  for (const s of sessions) {
+    if (!s.workspaceUri || !s.workspaceName) {
+      continue;
+    }
+    const entry = buckets.get(s.workspaceUri) ?? {
+      workspaceUri: s.workspaceUri,
+      workspaceName: s.workspaceName,
+      totalTokens: 0,
+      costUsd: 0,
+      sessionCount: 0,
+      topLevelSessionCount: 0,
+      subagentSessionCount: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      lastModifiedMs: 0
+    };
+    entry.totalTokens += s.latest.totalTokens;
+    entry.costUsd += s.costUsd ?? 0;
+    entry.sessionCount += 1;
+    if (s.isSubagent) {
+      entry.subagentSessionCount += 1;
+    } else {
+      entry.topLevelSessionCount += 1;
+    }
+    entry.inputTokens += s.latest.inputTokens;
+    entry.cacheReadTokens += s.latest.cacheReadTokens;
+    entry.lastModifiedMs = Math.max(entry.lastModifiedMs, s.lastModifiedMs);
+    buckets.set(s.workspaceUri, entry);
+  }
+
+  return Array.from(buckets.values())
+    .map((entry) => ({
+      workspaceUri: entry.workspaceUri,
+      workspaceName: entry.workspaceName,
+      totalTokens: entry.totalTokens,
+      costUsd: Number(entry.costUsd.toFixed(6)),
+      sessionCount: entry.sessionCount,
+      topLevelSessionCount: entry.topLevelSessionCount,
+      subagentSessionCount: entry.subagentSessionCount,
+      cacheHitRate: computePromptCacheHitRate(entry.inputTokens, entry.cacheReadTokens),
+      lastModifiedMs: entry.lastModifiedMs
+    }))
+    .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 }
 
 function emptySnapshot(mode: TokenMode): SessionSnapshot {
@@ -995,10 +1359,12 @@ function currentLatestDelta(session: PersistedSessionState): SessionSnapshot {
 function buildDashboardAnalytics(
   sessions: Record<string, PersistedSessionState>,
   lastExportedCount: number,
+  lastExportAt: number | undefined,
   pricingSnapshot?: LiteLlmPricingSnapshot,
   pricingError?: string,
-  resolvePricing?: (model: string) => ReturnType<LiteLlmPricingCatalog['resolveModelPricing']>
-): { analytics: DashboardAnalytics; pricing: DashboardState['pricing'] } {
+  resolvePricing?: (model: string) => ReturnType<LiteLlmPricingCatalog['resolveModelPricing']>,
+  _summariesIndex?: ConversationSummariesIndex
+): { analytics: DashboardAnalytics; pricing: DashboardState['pricing']; avgCostPerToken: number } {
   const sourceBreakdown: Record<TokenSource, SourceBreakdown> = {
     filesystem: { source: 'filesystem', sessionCount: 0, changedSessionCount: 0, totalTokens: 0 },
     'rpc-artifact': { source: 'rpc-artifact', sessionCount: 0, changedSessionCount: 0, totalTokens: 0 }
@@ -1113,6 +1479,7 @@ function buildDashboardAnalytics(
   const unavailableNote = pricingSnapshot ? '未匹配 LiteLLM 价格表' : pricingError ?? 'LiteLLM 定价数据不可用';
   const modelUsage = Array.from(modelTotals.entries())
     .map(([model, accumulator]): ModelUsageBreakdown => {
+      const pricingEntry = resolvePricing?.(model);
       const costResult = calculateModelCost(
         accumulator.breakdownAvailable
           ? {
@@ -1124,9 +1491,18 @@ function buildDashboardAnalytics(
               totalTokens: accumulator.totalTokens
             }
           : undefined,
-        resolvePricing?.(model),
+        pricingEntry,
         unavailableNote
       );
+
+      const inputUnit = pricingEntry?.input_cost_per_token ?? pricingEntry?.prompt_cost_per_token ?? 0;
+      const cacheReadUnit = pricingEntry?.cache_read_input_token_cost ?? pricingEntry?.input_cost_per_token_cache_hit ?? inputUnit;
+      const estimatedCacheSavingsUsd = accumulator.breakdownAvailable && inputUnit > cacheReadUnit
+        ? Number((accumulator.cacheReadTokens * (inputUnit - cacheReadUnit)).toFixed(6))
+        : 0;
+      const effectiveUsdPer1M = costResult.costUsd !== undefined && accumulator.totalTokens > 0
+        ? Number(((costResult.costUsd / accumulator.totalTokens) * 1_000_000).toFixed(4))
+        : undefined;
 
       return {
         model,
@@ -1134,7 +1510,17 @@ function buildDashboardAnalytics(
         sessionCount: accumulator.sessionIds.size,
         costUsd: costResult.costUsd,
         pricingStatus: costResult.pricingStatus,
-        pricingNote: costResult.pricingNote
+        pricingNote: costResult.pricingNote,
+        ...(accumulator.breakdownAvailable ? {
+          inputTokens: accumulator.inputTokens,
+          outputTokens: accumulator.outputTokens,
+          cacheReadTokens: accumulator.cacheReadTokens,
+          cacheWriteTokens: accumulator.cacheWriteTokens,
+          reasoningTokens: accumulator.reasoningTokens,
+          cacheHitRate: computePromptCacheHitRate(accumulator.inputTokens, accumulator.cacheReadTokens),
+          effectiveUsdPer1M,
+          estimatedCacheSavingsUsd
+        } : {})
       };
     })
     .sort((a, b) => b.totalTokens - a.totalTokens);
@@ -1162,14 +1548,26 @@ function buildDashboardAnalytics(
 
     let dayCost = 0;
     let coveredTokens = 0;
+    const modelEntries: Array<[string, number]> = [];
     for (const [model, mb] of bucket.modelBreakdowns.entries()) {
       coveredTokens += mb.totalTokens;
+      modelEntries.push([model, mb.totalTokens]);
       const pricing = resolvePricing?.(model);
       const costResult = calculateModelCost(mb, pricing, unavailableNote);
       dayCost += costResult.costUsd ?? 0;
     }
     const uncoveredTokens = Math.max(0, bin.totalTokens - coveredTokens);
     bin.costUsd = dayCost + (uncoveredTokens * avgCostPerToken);
+
+    if (modelEntries.length > 0) {
+      modelEntries.sort((a, b) => b[1] - a[1]);
+      bin.topModel = modelEntries[0][0];
+      const topModelTokens: Record<string, number> = {};
+      for (const [m, tok] of modelEntries.slice(0, 6)) {
+        topModelTokens[m] = tok;
+      }
+      bin.modelTokens = topModelTokens;
+    }
   }
 
   const pricing: DashboardState['pricing'] = {
@@ -1196,7 +1594,7 @@ function buildDashboardAnalytics(
   const rpcCoverage: RpcCoverageBreakdown = {
     trackedSessions,
     exportedSessions,
-    skippedSessions: Math.max(0, lastExportedCount > 0 ? trackedSessions - lastExportedCount : 0),
+    skippedSessions: lastExportAt !== undefined ? Math.max(0, trackedSessions - lastExportedCount) : 0,
     changedSessions
   };
 
@@ -1208,7 +1606,8 @@ function buildDashboardAnalytics(
       modelUsage,
       rpcCoverage
     },
-    pricing
+    pricing,
+    avgCostPerToken
   };
 }
 

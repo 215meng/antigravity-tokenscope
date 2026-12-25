@@ -391,6 +391,104 @@ describe('TokenMonitorService', () => {
       vi.useRealTimers();
     }
   });
+
+  it('enriches modelUsage details, workspaceUsage, subagent rollups, and querySessions from conversation_summaries.db', async () => {
+    let DatabaseSyncCtor: any;
+    try {
+      DatabaseSyncCtor = require('node:sqlite')?.DatabaseSync;
+    } catch {
+      return;
+    }
+    if (typeof DatabaseSyncCtor !== 'function') {
+      return;
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    const sessionRoot = await mkdtemp(path.join(tmpdir(), 'antigravity-v15-enrich-'));
+    const dbPath = path.join(sessionRoot, 'conversation_summaries.db');
+    const db = new DatabaseSyncCtor(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        workspace_uris TEXT NOT NULL DEFAULT '',
+        project_id TEXT NOT NULL DEFAULT '',
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE conversation_parents (
+        conversation_id TEXT PRIMARY KEY,
+        parent_id TEXT NOT NULL
+      );
+    `);
+    const parentId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    const childId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+    db.prepare(`
+      INSERT INTO conversation_summaries (
+        conversation_id, title, workspace_uris, project_id, agent_name, parent_conversation_id, nesting_depth, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(parentId, 'Main Feature Chat', '["file:///e%3A/py/antigravity/plugin"]', 'p1', '', '', 0, 'CASCADE_RUN_STATUS_IDLE');
+    db.prepare(`INSERT INTO conversation_parents (conversation_id, parent_id) VALUES (?, ?)`).run(childId, parentId);
+    db.close();
+
+    const harness = await createStoreHarness();
+    const parentTotals = buildTotals(parentId, 1_000_000);
+    parentTotals.label = parentId; // Bare UUID should be replaced with native title
+    const childTotals = buildTotals(childId, 500_000);
+    childTotals.label = childId;
+
+    await harness.store.save({
+      lastPollAt: Date.now(),
+      sessions: {
+        [parentId]: {
+          signature: 'p',
+          latest: parentTotals,
+          snapshots: [],
+          lifecycle: { status: 'active', lastSeenAt: parentTotals.lastModifiedMs }
+        },
+        [childId]: {
+          signature: 'c',
+          latest: childTotals,
+          snapshots: [],
+          lifecycle: { status: 'active', lastSeenAt: childTotals.lastModifiedMs }
+        }
+      }
+    });
+
+    const service = createService({
+      sessionRoot,
+      store: harness.store,
+      scannerResults: [{ sessions: [], complete: true }],
+      parseResults: []
+    });
+    services.push(service);
+    await service.initialize({ skipInitialSync: true });
+
+    const state = service.getDashboardState();
+    const parentDash = state.sessions.find((s) => s.sessionId === parentId);
+    const childDash = state.sessions.find((s) => s.sessionId === childId);
+    expect(parentDash?.label).toBe('Main Feature Chat');
+    expect(parentDash?.workspaceName).toBe('antigravity/plugin');
+    expect(parentDash?.subagentCount).toBe(1);
+    expect(parentDash?.rollupTokens).toBe(1_500_000);
+    expect(childDash?.isSubagent).toBe(true);
+    expect(childDash?.label).toContain('Main Feature Chat');
+
+    const modelEntry = state.analytics.modelUsage[0];
+    expect(modelEntry?.cacheHitRate).toBeCloseTo(23.1, 0);
+    expect(modelEntry?.effectiveUsdPer1M).toBeGreaterThan(0);
+    expect(modelEntry?.estimatedCacheSavingsUsd).toBeGreaterThan(0);
+
+    expect(state.analytics.workspaceUsage?.[0]?.workspaceName).toBe('antigravity/plugin');
+    expect(state.analytics.workspaceUsage?.[0]?.totalTokens).toBe(1_500_000);
+
+    const grouped = service.querySessions({ viewMode: 'grouped' });
+    expect(grouped.totalFiltered).toBe(1);
+    expect(grouped.items[0]?.sessionId).toBe(parentId);
+    expect(state.diagnostics?.titleCoveragePct).toBe(100);
+  });
 });
 
 function createService(options: {

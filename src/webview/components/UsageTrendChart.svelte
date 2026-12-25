@@ -1,12 +1,15 @@
 <script lang="ts">
   import type { ActivityHeatmapBin } from '../../types';
   import { formatCompact, formatUsd } from '../lib/formatters';
+  import { formatModelDisplayName } from '../../modelAliases';
   import { i18n } from '../lib/i18n';
 
   export let heatmap: ActivityHeatmapBin[];
+  export let selectedDate: string | null = null;
+  export let onSelectDate: ((date: string | null) => void) | undefined = undefined;
 
   type MetricMode = 'tokens' | 'cost' | 'cacheHit';
-  type RangeDays = 7 | 30 | 90;
+  type RangeDays = 7 | 30 | 90 | 180;
 
   let metric: MetricMode = 'tokens';
   let rangeDays: RangeDays = 30;
@@ -101,6 +104,9 @@
     : [0, Math.floor((bins.length - 1) / 3), Math.floor(((bins.length - 1) * 2) / 3), bins.length - 1];
 
   $: hoveredPoint = hoveredIdx !== null ? chartPoints[hoveredIdx] ?? null : null;
+  $: avgLineY = avgStat > 0 && metric !== 'cacheHit'
+    ? PAD_T + PLOT_H - Math.max(0, Math.min(1, avgStat / yMax)) * PLOT_H
+    : null;
   $: strokeStart = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent)';
   $: strokeEnd = metric === 'cost' ? 'var(--accent)' : metric === 'cacheHit' ? 'var(--accent-indigo)' : 'var(--accent-indigo)';
   $: valueColor = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent-text)';
@@ -124,6 +130,7 @@
         <button class="seg-btn" class:active={rangeDays === 7} type="button" on:click={() => { rangeDays = 7; hoveredIdx = null; }}>{$i18n.range7d}</button>
         <button class="seg-btn" class:active={rangeDays === 30} type="button" on:click={() => { rangeDays = 30; hoveredIdx = null; }}>{$i18n.range30d}</button>
         <button class="seg-btn" class:active={rangeDays === 90} type="button" on:click={() => { rangeDays = 90; hoveredIdx = null; }}>{$i18n.range90d}</button>
+        <button class="seg-btn" class:active={rangeDays === 180} type="button" on:click={() => { rangeDays = 180; hoveredIdx = null; }}>{$i18n.range180d}</button>
       </div>
     </div>
   </div>
@@ -154,6 +161,9 @@
             · {formatUsd(hoveredPoint.bin.costUsd)}
           {/if}
         </div>
+        {#if hoveredPoint.bin.topModel}
+          <div class="tt-model">{formatModelDisplayName(hoveredPoint.bin.topModel)}</div>
+        {/if}
       </div>
     {/if}
 
@@ -174,6 +184,11 @@
         <line x1={PAD_L} x2={SVG_W - PAD_R} y1={tick.y} y2={tick.y} class="grid-line" />
         <text x={PAD_L - 8} y={tick.y + 3} class="axis-label" text-anchor="end">{tick.label}</text>
       {/each}
+
+      {#if avgLineY !== null}
+        <line x1={PAD_L} x2={SVG_W - PAD_R} y1={avgLineY} y2={avgLineY} class="avg-line" />
+        <text x={SVG_W - PAD_R - 2} y={Math.max(PAD_T + 8, avgLineY - 4)} class="avg-label" text-anchor="end">{$i18n.avgLineLabel}</text>
+      {/if}
 
       {#if areaPath}
         <path d={areaPath} fill="url(#ts-trend-fill)" />
@@ -201,12 +216,17 @@
       {/each}
 
       {#each chartPoints as p}
+        {#if selectedDate && p.bin.date === selectedDate}
+          <line x1={p.x} x2={p.x} y1={PAD_T} y2={PAD_T + PLOT_H} class="selected-line" />
+          <circle cx={p.x} cy={p.y} r="4.5" fill={strokeStart} stroke="var(--popover-bg)" stroke-width="1.6" />
+        {/if}
         <rect
           x={Math.max(PAD_L, p.x - slotW / 2)}
           y={PAD_T}
           width={Math.max(4, slotW)}
           height={PLOT_H}
           fill="transparent"
+          style="cursor: {onSelectDate ? 'pointer' : 'default'};"
           role="button"
           tabindex="-1"
           aria-label="{p.bin.date}: {formatMetricValue(p.val, metric)}"
@@ -214,6 +234,8 @@
           on:mouseleave={() => hoveredIdx = null}
           on:focus={() => hoveredIdx = p.idx}
           on:blur={() => hoveredIdx = null}
+          on:click={() => onSelectDate?.(selectedDate === p.bin.date ? null : p.bin.date)}
+          on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectDate?.(selectedDate === p.bin.date ? null : p.bin.date); } }}
         />
       {/each}
     </svg>
@@ -355,6 +377,29 @@
   .tt-sub {
     font-size: 10.5px;
     color: var(--muted);
+  }
+  .tt-model {
+    font-size: 10px;
+    color: var(--accent-text);
+    font-family: var(--code-font);
+    margin-top: 1px;
+  }
+  .avg-line {
+    stroke: var(--accent-indigo);
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+    opacity: 0.6;
+  }
+  .avg-label {
+    fill: var(--accent-indigo);
+    font-size: 9px;
+    font-family: var(--code-font);
+    opacity: 0.8;
+  }
+  .selected-line {
+    stroke: var(--accent);
+    stroke-width: 1.4;
+    opacity: 0.7;
   }
   .trend-svg {
     width: 100%;

@@ -242,6 +242,52 @@ export type TranslationDict = {
   missingModelsLabel: string;
   exportPipelineIdleMsg: string;
   exportPipelineRunningMsg: string;
+
+  // v1.5.0 additions
+  themeAuto: string;
+  themeLight: string;
+  themeDark: string;
+  themeSwitchTitle: string;
+  exportMenuLabel: string;
+  exportDailyCsv: string;
+  exportSessionsCsv: string;
+  exportFullJson: string;
+  exportRedactedJson: string;
+  range180d: string;
+  streakLabel: (n: number) => string;
+  monthProjectionPrefix: string;
+  cacheSavingsLabel: string;
+  selectedDayPrefix: string;
+  clearSelectedDay: string;
+  topModelLabel: string;
+  sortByCacheHit: string;
+  effectiveRateSuffix: string;
+  workspaceTitle: string;
+  workspaceSubtitle: string;
+  emptyWorkspaces: string;
+  workspaceFilterAll: string;
+  modelFilterAll: string;
+  viewFlat: string;
+  viewGrouped: string;
+  subagentBadge: (n: number) => string;
+  hideSubagents: string;
+  colCost: string;
+  colCacheHit: string;
+  diagnosticsTitle: string;
+  stateSizeLabel: string;
+  dedupSizeLabel: string;
+  titleCoverageLabel: string;
+  snapshotsCountLabel: string;
+  pricingSourceLabel: string;
+  pricingSourceLitellm: string;
+  pricingSourceBaseline: string;
+  pricingSourceMixed: string;
+  pricingSourceUnavailable: string;
+  serverQueryActive: string;
+  sessionDetailToggle: string;
+  workspaceUnbound: string;
+  avgLineLabel: string;
+  ttlActiveHint: string;
 };
 
 const ZH_DICT: TranslationDict = {
@@ -436,7 +482,52 @@ const ZH_DICT: TranslationDict = {
   pollIntervalLabel: '轮询间隔',
   missingModelsLabel: '未匹配定价',
   exportPipelineIdleMsg: '后台 JSONL 导出空闲中。',
-  exportPipelineRunningMsg: '正在导出 Antigravity 会话...'
+  exportPipelineRunningMsg: '正在导出 Antigravity 会话...',
+
+  themeAuto: '自动',
+  themeLight: '浅色',
+  themeDark: '深色',
+  themeSwitchTitle: '切换主题（自动 / 浅色 / 深色）',
+  exportMenuLabel: '导出',
+  exportDailyCsv: '日报 CSV',
+  exportSessionsCsv: '会话 CSV（全量）',
+  exportFullJson: '完整报告 JSON',
+  exportRedactedJson: '脱敏报告 JSON',
+  range180d: '180天',
+  streakLabel: (n) => `连续 ${n} 天`,
+  monthProjectionPrefix: '月末预估',
+  cacheSavingsLabel: '缓存省下',
+  selectedDayPrefix: '已锁定日期',
+  clearSelectedDay: '返回今日',
+  topModelLabel: '主力模型',
+  sortByCacheHit: '按命中率',
+  effectiveRateSuffix: '/1M',
+  workspaceTitle: '项目工作区分布',
+  workspaceSubtitle: '按预估费用与消耗归因',
+  emptyWorkspaces: '暂无已绑定工作区的会话数据',
+  workspaceFilterAll: '全部工作区',
+  modelFilterAll: '全部模型',
+  viewFlat: '扁平列表',
+  viewGrouped: '主会话聚合',
+  subagentBadge: (n) => `+${n} 子代理`,
+  hideSubagents: '隐藏子代理',
+  colCost: '预估费用',
+  colCacheHit: '命中率',
+  diagnosticsTitle: '存储与数据健康',
+  stateSizeLabel: '活跃账本体积',
+  dedupSizeLabel: '去重索引体积',
+  titleCoverageLabel: '真实标题覆盖率',
+  snapshotsCountLabel: '保留快照数',
+  pricingSourceLabel: '定价来源',
+  pricingSourceLitellm: 'LiteLLM 远端',
+  pricingSourceBaseline: '内置兜底表',
+  pricingSourceMixed: '远端 + 兜底混合',
+  pricingSourceUnavailable: '不可用',
+  serverQueryActive: '全量服务端检索',
+  sessionDetailToggle: '展开详情',
+  workspaceUnbound: '未绑定工作区',
+  avgLineLabel: '均值线',
+  ttlActiveHint: '距最近会话活跃时间（Prompt Cache 5 分钟 TTL 窗口）'
 };
 
 const EN_DICT: TranslationDict = {
@@ -631,7 +722,52 @@ const EN_DICT: TranslationDict = {
   pollIntervalLabel: 'Poll Interval',
   missingModelsLabel: 'Unpriced',
   exportPipelineIdleMsg: 'Background JSONL export is idle.',
-  exportPipelineRunningMsg: 'Exporting Antigravity sessions...'
+  exportPipelineRunningMsg: 'Exporting Antigravity sessions...',
+
+  themeAuto: 'Auto',
+  themeLight: 'Light',
+  themeDark: 'Dark',
+  themeSwitchTitle: 'Cycle theme (Auto / Light / Dark)',
+  exportMenuLabel: 'Export',
+  exportDailyCsv: 'Daily CSV',
+  exportSessionsCsv: 'Sessions CSV (Full)',
+  exportFullJson: 'Full Report JSON',
+  exportRedactedJson: 'Redacted JSON',
+  range180d: '180d',
+  streakLabel: (n) => `${n}d streak`,
+  monthProjectionPrefix: 'Est. month',
+  cacheSavingsLabel: 'Cache saved',
+  selectedDayPrefix: 'Selected date',
+  clearSelectedDay: 'Back to today',
+  topModelLabel: 'Top model',
+  sortByCacheHit: 'Cache %',
+  effectiveRateSuffix: '/1M',
+  workspaceTitle: 'Workspace Attribution',
+  workspaceSubtitle: 'Grouped by project cost & volume',
+  emptyWorkspaces: 'No workspace-bound sessions yet',
+  workspaceFilterAll: 'All workspaces',
+  modelFilterAll: 'All models',
+  viewFlat: 'Flat',
+  viewGrouped: 'Grouped',
+  subagentBadge: (n) => `+${n} sub`,
+  hideSubagents: 'Hide subagents',
+  colCost: 'Est. Cost',
+  colCacheHit: 'Cache Hit',
+  diagnosticsTitle: 'Storage & Health',
+  stateSizeLabel: 'State file size',
+  dedupSizeLabel: 'Dedup index size',
+  titleCoverageLabel: 'Title coverage',
+  snapshotsCountLabel: 'Retained snapshots',
+  pricingSourceLabel: 'Pricing source',
+  pricingSourceLitellm: 'LiteLLM remote',
+  pricingSourceBaseline: 'Built-in baseline',
+  pricingSourceMixed: 'Remote + baseline',
+  pricingSourceUnavailable: 'Unavailable',
+  serverQueryActive: 'Full server query',
+  sessionDetailToggle: 'Details',
+  workspaceUnbound: 'No workspace',
+  avgLineLabel: 'Avg',
+  ttlActiveHint: 'Elapsed since last activity (5-minute Prompt Cache TTL window)'
 };
 
 export const i18n = derived(locale, ($locale) => ($locale === 'en' ? EN_DICT : ZH_DICT));

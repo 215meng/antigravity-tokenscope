@@ -1,10 +1,13 @@
 <script lang="ts">
   import type { ActivityHeatmapBin } from '../../types';
   import { formatCompact, formatUsd } from '../lib/formatters';
+  import { formatModelDisplayName } from '../../modelAliases';
   import { i18n, locale } from '../lib/i18n';
   import { onDestroy, onMount, tick } from 'svelte';
 
   export let heatmap: ActivityHeatmapBin[];
+  export let selectedDate: string | null = null;
+  export let onSelectDate: ((date: string | null) => void) | undefined = undefined;
 
   let containerRef: HTMLElement;
   let lastScrolledRangeKey = '';
@@ -112,6 +115,15 @@
     .filter((v) => v > 0)
     .sort((a, b) => a - b);
   $: maxTokens = sortedNonZeroTokens.length > 0 ? sortedNonZeroTokens[sortedNonZeroTokens.length - 1] : 1;
+  $: currentStreak = (() => {
+    let s = 0;
+    for (let i = heatmap.length - 1; i >= 0; i -= 1) {
+      if ((heatmap[i]?.totalTokens ?? 0) > 0) s += 1;
+      else if (i === heatmap.length - 1) continue;
+      else break;
+    }
+    return s;
+  })();
 
   function getHeatmapLevel(tokens: number, sorted: number[], maxVal: number): number {
     if (tokens <= 0 || sorted.length === 0) return 0;
@@ -228,7 +240,15 @@
   <div class="card-header">
     <div class="header-left">
       <h2 class="section-title">{$i18n.heatmapTitle}</h2>
-      <div class="card-meta">{$i18n.heatmapSubtitle}</div>
+      <div class="card-meta">
+        {$i18n.heatmapSubtitle}
+        {#if currentStreak >= 2}
+          · <span class="streak-inline">{$i18n.streakLabel(currentStreak)}</span>
+        {/if}
+        {#if maxTokens > 1}
+          · {$i18n.trendPeakLabel} {formatCompact(maxTokens)}
+        {/if}
+      </div>
     </div>
     <div class="heatmap-legend" aria-hidden="true">
       <span class="legend-text">{$i18n.heatmapLess}</span>
@@ -266,11 +286,14 @@
                   role="button"
                   tabindex="0"
                   class="heatmap-cell"
+                  class:selected={selectedDate === bin.date}
                   style="background-color: var(--hm-{level}); border-color: {level === 0 ? 'var(--hm-border-0)' : 'transparent'}"
                   on:mouseenter={(e) => handleCellEnter(e, bin)}
                   on:mouseleave={handleCellLeave}
                   on:focus={(e) => handleCellEnter(e, bin)}
                   on:blur={handleCellLeave}
+                  on:click={() => { if (bin.totalTokens > 0) onSelectDate?.(selectedDate === bin.date ? null : bin.date); }}
+                  on:keydown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && bin.totalTokens > 0) { e.preventDefault(); onSelectDate?.(selectedDate === bin.date ? null : bin.date); } }}
                 ></div>
               {/if}
            {/each}
@@ -330,6 +353,15 @@
       <span class="popover-label">{$i18n.messagesCountLabel}</span>
       <span class="popover-value">{hoveredBin.messageCount}</span>
     </div>
+    {#if hoveredBin.modelTokens && Object.keys(hoveredBin.modelTokens).length > 0}
+      <div class="popover-divider"></div>
+      {#each Object.entries(hoveredBin.modelTokens).slice(0, 3) as [m, tok]}
+        <div class="popover-row">
+          <span class="popover-label mono-model">{formatModelDisplayName(m)}</span>
+          <span class="popover-value">{formatCompact(tok)}</span>
+        </div>
+      {/each}
+    {/if}
   </div>
 {/if}
 
@@ -468,6 +500,23 @@
     border: 1px solid transparent;
     transition: transform 0.18s var(--ease-spring), box-shadow 0.18s;
     cursor: pointer;
+  }
+  .heatmap-cell.selected {
+    box-shadow: 0 0 0 1.5px var(--accent-strong);
+    z-index: 5;
+    position: relative;
+  }
+  .streak-inline {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  .mono-model {
+    font-family: var(--code-font);
+    font-size: 10.5px;
+    max-width: 145px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .heatmap-cell:hover {
     transform: scale(1.3);

@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
+### Added
+- **Native SQLite Metadata Enrichment (`src/rpc/conversationSummariesReader.ts`)**: Read-only reader for `~/.gemini/antigravity/conversation_summaries.db` (`conversation_summaries` + `conversation_parents`) cached by `db + wal` stat signatures. Replaces bare UUID session labels with real titles (raising live active title coverage from `7.2%` to `76.8%` on real histories), resolves normalized project workspace names, and maps subagent-to-parent hierarchies.
+- **Workspace Attribution & Subagent Rollups**: Added `WorkspaceBreakdown.svelte` ranking project workspaces by estimated USD cost, tokens, top-level/subagent counts, and cache hit rate, plus parent-session cost/token rollups (`rollupTokens`, `rollupCostUsd`, `subagentCount`).
+- **Full-History MCP Session Query & Redacted Export**: Added app-only MCP tools `app_list_sessions` (search, status/mode/workspace/model filter, `flat`/`grouped` view, sort, pagination across all tracked sessions — eliminating the 150-session / 700 KiB view truncation) and `app_export_sessions` (full CSV/JSON export with optional `redacted: true` mode).
+- **Frontend Telemetry & UX Upgrades**:
+  - Live **5-minute Prompt Cache TTL** indicator (`Warm / Cooling / Cold`) in both `HeaderBar` and `SidebarKpi` (connecting `computeCacheTtlFreshness`).
+  - Manual **Theme Switcher** (`Auto / Light / Dark`) persisted in `localStorage` via `themeBridge.ts`.
+  - **Export Dropdown Menu** in `HeaderBar`: Daily CSV, full **Sessions CSV**, full JSON, and Redacted JSON.
+  - **KpiStrip Insights**: Today vs. yesterday delta chip, active-day streak badge, and projected monthly burn rate.
+  - **Trend & Heatmap Cross-Linking**: Added `180d` trend range, average reference line, top-model tooltips/popovers, keyboard-accessible date selection linking into `TokenBreakdownPanel`, and estimated **cache savings ($)**.
+  - **Model Efficiency & Click-to-Filter**: Expanded `ModelUsageBreakdown` with per-model `input/output/cache/reasoning`, `cacheHitRate`, `effectiveUsdPer1M`, `estimatedCacheSavingsUsd`, and `Cache %` sort toggle; clicking any model or workspace jumps directly to filtered `Sessions`.
+  - **System Diagnostics Card**: Added storage size, dedup index size, title coverage %, retained snapshots, and pricing source readouts in `SystemStatus.svelte`, and upgraded `scripts/health-check.mjs` with check #6 (`存储与元数据健康`).
+
+### Fixed
+- **RPC Coverage Accounting**: Fixed `rpcCoverage.skippedSessions` returning `0` when all sessions were cached and `lastExportedCount === 0` (now tracks whether an export cycle has completed via `lastExportAt`).
+- **Accessibility Warning**: Added keyboard handler (`Enter` / `Space`) to interactive date slots in `UsageTrendChart.svelte`, bringing `svelte-check` to `0 errors, 0 warnings`.
+
+### Performance
+- **Snapshot Storage Slimming**: Switched `SnapshotStore` to compact JSON serialization and lowered default `historyLimit` / retained snapshot cap from `120` to `24` (preserving `recentTotals.slice(-12)` and latest deltas while shrinking real `monitor-state.json` by ~52%, from `3.59–3.74 MB` to `1.72 MiB`).
+
 ## [1.4.1] - 2026-12-24
 
 ### Performance

@@ -184,6 +184,38 @@ describe('SnapshotStore', () => {
     const files = await fs.readdir(storagePath);
     expect(files.some((f) => f.startsWith('monitor-state'))).toBe(false);
   });
+
+  it('writes compact JSON, trims snapshots to max retention, and reports disk stats', async () => {
+    const storagePath = await mkdtemp(path.join(tmpdir(), 'antigravity-snapshot-compact-'));
+    const store = new SnapshotStore(storagePath);
+    const session = buildPersistedSession('busy', 500, 'active', Date.UTC(2026, 11, 20));
+    session.snapshots = Array.from({ length: 60 }, (_, idx) => ({
+      capturedAt: Date.UTC(2026, 11, 20) + idx * 1000,
+      mode: 'reported' as const,
+      inputTokens: idx,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: idx + 1
+    }));
+
+    await store.save({
+      lastPollAt: Date.UTC(2026, 11, 20),
+      sessions: { busy: session }
+    });
+
+    const raw = await fs.readFile(path.join(storagePath, 'monitor-state.json'), 'utf8');
+    expect(raw.includes('\n  ')).toBe(false);
+
+    const loaded = await store.load();
+    expect(loaded.sessions.busy?.snapshots.length).toBe(24);
+    expect(loaded.sessions.busy?.snapshots[23]?.totalTokens).toBe(60);
+
+    const stats = await store.getDiskStats();
+    expect(stats.stateFileBytes).toBe(Buffer.byteLength(raw, 'utf8'));
+    expect(stats.archiveFileCount).toBe(0);
+  });
 });
 
 async function readJson(filePath: string): Promise<{ lastPollAt?: number; sessions: Record<string, PersistedSessionState> }> {

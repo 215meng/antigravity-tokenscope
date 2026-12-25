@@ -1,8 +1,8 @@
 import { App } from '@modelcontextprotocol/ext-apps';
 import { get } from 'svelte/store';
-import type { DashboardState } from '../../types';
+import type { DashboardState, SessionQueryParams, SessionQueryResult } from '../../types';
 import { dashboardError, dashboardRefreshing, dashboardState } from '../lib/dashboardStore';
-import { setHostMessageHandler } from '../lib/hostBridge';
+import { setHostMessageHandler, setHostSessionHandlers } from '../lib/hostBridge';
 import { locale } from '../lib/i18n';
 import { applyMcpHostContext } from '../lib/themeBridge';
 
@@ -38,7 +38,7 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
     view === 'dashboard' ? 'open_token_dashboard' : 'open_token_sidebar';
 
   const app = new App(
-    { name: 'Antigravity TokenScope', version: '1.4.1' },
+    { name: 'Antigravity TokenScope', version: '1.5.0' },
     {}
   );
 
@@ -206,6 +206,41 @@ export async function initMcpAppRuntime(view: McpAppViewKind): Promise<App> {
   app.onhostcontextchanged = (ctx) => {
     applyMcpHostContext(ctx);
   };
+
+  setHostSessionHandlers({
+    querySessions: async (params: SessionQueryParams): Promise<SessionQueryResult | null> => {
+      try {
+        const result = await app.callServerTool({
+          name: 'app_list_sessions',
+          arguments: params as Record<string, unknown>
+        });
+        if (result?.isError || !result?.structuredContent) {
+          return null;
+        }
+        return result.structuredContent as unknown as SessionQueryResult;
+      } catch {
+        return null;
+      }
+    },
+    exportSessions: async (options: { format: 'csv' | 'json'; redacted?: boolean }) => {
+      try {
+        const result = await app.callServerTool({
+          name: 'app_export_sessions',
+          arguments: options as Record<string, unknown>
+        });
+        if (result?.isError || !result?.structuredContent) {
+          return null;
+        }
+        const sc = result.structuredContent as { fileName?: string; mimeType?: string; payload?: string };
+        if (typeof sc.fileName === 'string' && typeof sc.mimeType === 'string' && typeof sc.payload === 'string') {
+          return { fileName: sc.fileName, mimeType: sc.mimeType, payload: sc.payload };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+  });
 
   setHostMessageHandler((rawMessage) => {
     if (!rawMessage || typeof rawMessage !== 'object') {

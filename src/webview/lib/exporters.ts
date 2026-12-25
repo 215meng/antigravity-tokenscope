@@ -1,4 +1,5 @@
 import type { DashboardState } from '../../types';
+import { exportHostSessions } from './hostBridge';
 
 function escapeCsvCell(value: unknown): string {
   const str = String(value ?? '');
@@ -78,9 +79,35 @@ export function buildTelemetryJson(state: DashboardState): string {
     summary: state.summary,
     pricing: state.pricing,
     models: state.analytics.modelUsage,
+    workspaces: state.analytics.workspaceUsage,
     daily: state.analytics.activityHeatmap,
     sessionsLoadedCount: state.sessions.length,
     sessions: state.sessions
+  }, null, 2);
+}
+
+export function buildRedactedTelemetryJson(state: DashboardState): string {
+  return JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    redacted: true,
+    summary: state.summary,
+    pricing: state.pricing,
+    models: state.analytics.modelUsage,
+    daily: state.analytics.activityHeatmap,
+    sessionsLoadedCount: state.sessions.length,
+    sessions: state.sessions.map((s) => ({
+      sessionId: `${s.sessionId.slice(0, 8)}***`,
+      label: s.isSubagent ? '[redacted subagent]' : '[redacted session]',
+      status: s.status,
+      mode: s.mode,
+      source: s.source,
+      primaryModel: s.primaryModel,
+      messageCount: s.messageCount,
+      latest: s.latest,
+      cacheHitRate: s.cacheHitRate,
+      costUsd: s.costUsd,
+      lastModifiedMs: s.lastModifiedMs
+    }))
   }, null, 2);
 }
 
@@ -113,11 +140,41 @@ export function exportDashboardCsv(state: DashboardState): boolean {
   );
 }
 
-export function exportDashboardJson(state: DashboardState): boolean {
+export async function exportDashboardSessionsCsv(state: DashboardState): Promise<boolean> {
+  const remote = await exportHostSessions({ format: 'csv', redacted: false });
+  if (remote) {
+    return triggerFileDownload(remote.fileName, remote.payload, remote.mimeType);
+  }
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  return triggerFileDownload(
+    `tokenscope-sessions-${dateStamp}.csv`,
+    buildSessionsCsv(state),
+    'text/csv;charset=utf-8'
+  );
+}
+
+export async function exportDashboardJson(state: DashboardState): Promise<boolean> {
+  const remote = await exportHostSessions({ format: 'json', redacted: false });
+  if (remote) {
+    return triggerFileDownload(remote.fileName, remote.payload, remote.mimeType);
+  }
   const dateStamp = new Date().toISOString().slice(0, 10);
   return triggerFileDownload(
     `tokenscope-report-${dateStamp}.json`,
     buildTelemetryJson(state),
+    'application/json;charset=utf-8'
+  );
+}
+
+export async function exportDashboardRedactedJson(state: DashboardState): Promise<boolean> {
+  const remote = await exportHostSessions({ format: 'json', redacted: true });
+  if (remote) {
+    return triggerFileDownload(remote.fileName, remote.payload, remote.mimeType);
+  }
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  return triggerFileDownload(
+    `tokenscope-report-${dateStamp}-redacted.json`,
+    buildRedactedTelemetryJson(state),
     'application/json;charset=utf-8'
   );
 }

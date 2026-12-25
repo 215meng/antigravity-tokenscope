@@ -5,6 +5,7 @@
   import { formatModelDisplayName } from '../../modelAliases';
 
   export let models: ModelUsageBreakdown[];
+  export let onSelectModel: ((model: string) => void) | undefined = undefined;
 
   const DEFAULT_VISIBLE = 6;
   const SERIES_COLORS = [
@@ -14,12 +15,15 @@
     'var(--accent-emerald)'
   ];
 
-  let sortMode: 'tokens' | 'cost' = 'tokens';
+  let sortMode: 'tokens' | 'cost' | 'cacheHit' = 'tokens';
   let expanded = false;
 
   $: sortedModels = [...models].sort((a, b) => {
     if (sortMode === 'cost') {
       return (b.costUsd ?? -1) - (a.costUsd ?? -1) || b.totalTokens - a.totalTokens;
+    }
+    if (sortMode === 'cacheHit') {
+      return (b.cacheHitRate ?? -1) - (a.cacheHitRate ?? -1) || b.totalTokens - a.totalTokens;
     }
     return b.totalTokens - a.totalTokens;
   });
@@ -29,7 +33,9 @@
   $: totalCostAll = models.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
   $: maxMetric = sortMode === 'cost'
     ? Math.max(...models.map((m) => m.costUsd ?? 0), 0.0001)
-    : Math.max(...models.map((m) => m.totalTokens), 1);
+    : sortMode === 'cacheHit'
+      ? 100
+      : Math.max(...models.map((m) => m.totalTokens), 1);
 </script>
 
 <article class="analytical-card frosted-card">
@@ -41,6 +47,7 @@
     <div class="sort-tabs" role="group">
       <button class="sort-tab" class:active={sortMode === 'tokens'} type="button" on:click={() => sortMode = 'tokens'}>{$i18n.sortByTokens}</button>
       <button class="sort-tab" class:active={sortMode === 'cost'} type="button" on:click={() => sortMode = 'cost'}>{$i18n.sortByCost}</button>
+      <button class="sort-tab" class:active={sortMode === 'cacheHit'} type="button" on:click={() => sortMode = 'cacheHit'}>{$i18n.sortByCacheHit}</button>
     </div>
   </div>
 
@@ -48,12 +55,25 @@
     {#if visibleModels.length > 0}
       <div class="model-list">
         {#each visibleModels as model, idx (model.model)}
-          {@const metricVal = sortMode === 'cost' ? (model.costUsd ?? 0) : model.totalTokens}
+          {@const metricVal = sortMode === 'cost' ? (model.costUsd ?? 0) : sortMode === 'cacheHit' ? (model.cacheHitRate ?? 0) : model.totalTokens}
           {@const costSharePct = totalCostAll > 0 && model.costUsd ? (model.costUsd / totalCostAll) * 100 : 0}
           {@const barColor = SERIES_COLORS[idx % SERIES_COLORS.length]}
-          <div class="model-item">
+          <button
+            type="button"
+            class="model-item"
+            class:clickable={Boolean(onSelectModel)}
+            on:click={() => onSelectModel?.(model.model)}
+          >
             <div class="model-info">
-              <span class="model-name" title={formatModelDisplayName(model.model)}>{formatModelDisplayName(model.model)}</span>
+              <div class="model-name-wrap">
+                <span class="model-name" title={formatModelDisplayName(model.model)}>{formatModelDisplayName(model.model)}</span>
+                {#if model.cacheHitRate !== undefined}
+                  <span class="hit-badge">{model.cacheHitRate.toFixed(0)}% hit</span>
+                {/if}
+                {#if model.effectiveUsdPer1M !== undefined && model.pricingStatus === 'priced'}
+                  <span class="rate-badge">${model.effectiveUsdPer1M.toFixed(2)}{$i18n.effectiveRateSuffix}</span>
+                {/if}
+              </div>
               <span class="model-stats">
                 {formatNumber(model.totalTokens)} Tokens · {model.sessionCount} {$i18n.sessionsCountSuffix}
                 {#if model.pricingStatus === 'priced' && model.costUsd !== undefined}
@@ -64,9 +84,9 @@
               </span>
             </div>
             <div class="bar-container">
-              <div class="bar" style="width: {(metricVal / maxMetric) * 100}%; background: {barColor};"></div>
+              <div class="bar" style="width: {Math.max(1, (metricVal / maxMetric) * 100)}%; background: {barColor};"></div>
             </div>
-          </div>
+          </button>
         {/each}
       </div>
       {#if hasMore}
@@ -162,6 +182,44 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    padding: 5px 6px;
+    margin: -5px -6px;
+    border-radius: var(--radius-sm);
+    text-align: left;
+    width: calc(100% + 12px);
+    transition: background 140ms, border-color 140ms;
+  }
+  .model-item.clickable {
+    cursor: pointer;
+  }
+  .model-item.clickable:hover {
+    background: var(--surface-subtle);
+    border-color: var(--line);
+  }
+  .model-name-wrap {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+  .hit-badge,
+  .rate-badge {
+    font-size: 9.5px;
+    font-family: var(--code-font);
+    padding: 1px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--surface-line);
+    background: var(--surface-subtle);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .hit-badge {
+    color: var(--accent-emerald);
+    border-color: color-mix(in srgb, var(--accent-emerald) 28%, transparent);
+    background: color-mix(in srgb, var(--accent-emerald) 9%, transparent);
   }
   .model-info {
     display: flex;

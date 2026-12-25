@@ -6,8 +6,15 @@
   import { onMount, onDestroy } from 'svelte';
   import type { DashboardState } from '../../types';
   import { dashboardRefreshing } from '../lib/dashboardStore';
-  import { exportDashboardCsv, exportDashboardJson } from '../lib/exporters';
+  import { computeCacheTtlFreshness } from '../lib/deriveDashboardInsights';
+  import {
+    exportDashboardCsv,
+    exportDashboardJson,
+    exportDashboardRedactedJson,
+    exportDashboardSessionsCsv
+  } from '../lib/exporters';
   import { i18n, toggleLocale } from '../lib/i18n';
+  import { cycleThemePreference, themePreference } from '../lib/themeBridge';
   import { vscodeApi } from '../lib/vscodeApi';
 
   export let state: DashboardState;
@@ -15,24 +22,48 @@
   export let onTabChange: (tab: DashboardTab) => void = () => {};
 
   let exportFeedback = '';
+  let exportMenuOpen = false;
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let nowTickMs = Date.now();
 
   function showFeedback(fmt: string) {
     exportFeedback = $i18n.exportSuccess(fmt);
     if (feedbackTimer) clearTimeout(feedbackTimer);
-    feedbackTimer = setTimeout(() => { exportFeedback = ''; }, 2000);
+    feedbackTimer = setTimeout(() => { exportFeedback = ''; }, 2200);
   }
 
-  function handleExportCsv() {
-    if (exportDashboardCsv(state)) showFeedback('CSV');
+  function handleExportDailyCsv() {
+    exportMenuOpen = false;
+    if (exportDashboardCsv(state)) showFeedback('Daily CSV');
   }
 
-  function handleExportJson() {
-    if (exportDashboardJson(state)) showFeedback('JSON');
+  async function handleExportSessionsCsv() {
+    exportMenuOpen = false;
+    if (await exportDashboardSessionsCsv(state)) showFeedback('Sessions CSV');
+  }
+
+  async function handleExportJson() {
+    exportMenuOpen = false;
+    if (await exportDashboardJson(state)) showFeedback('JSON');
+  }
+
+  async function handleExportRedactedJson() {
+    exportMenuOpen = false;
+    if (await exportDashboardRedactedJson(state)) showFeedback('Redacted JSON');
   }
 
   $: isRefreshing = $dashboardRefreshing || state.syncStatus === 'running';
   $: effectiveStatus = isRefreshing ? 'running' : state.syncStatus;
+  $: latestActiveSessionMs = state.sessions.find((s) => s.status === 'active')?.lastModifiedMs
+    ?? state.sessions[0]?.lastModifiedMs;
+  $: ttlFreshness = computeCacheTtlFreshness(latestActiveSessionMs, nowTickMs);
+  $: ttlLabel = ttlFreshness.state === 'warm'
+    ? $i18n.ttlWarmLabel
+    : ttlFreshness.state === 'cooling'
+      ? $i18n.ttlCoolingLabel
+      : $i18n.ttlColdLabel;
+  $: themeIcon = $themePreference === 'light' ? '☀' : $themePreference === 'dark' ? '☾' : 'A';
+  $: themeLabel = $themePreference === 'light' ? $i18n.themeLight : $themePreference === 'dark' ? $i18n.themeDark : $i18n.themeAuto;
 
   let timeRemaining = 0;
   let progress = 0;
@@ -53,6 +84,7 @@
     if (typeof document !== 'undefined' && document.hidden) {
       return;
     }
+    nowTickMs = Date.now();
     if (state.lastPollAt && state.config.pollIntervalMs && state.syncStatus === 'idle' && !isRefreshing) {
       if (lastSeenPollAt !== state.lastPollAt) {
         lastSeenPollAt = state.lastPollAt;
@@ -173,6 +205,13 @@
         </div>
       {/if}
 
+      {#if ttlFreshness.state !== 'idle'}
+        <div class="ttl-pill ttl-{ttlFreshness.state}" title={$i18n.ttlActiveHint}>
+          <span class="ttl-dot"></span>
+          <span>{ttlLabel}</span>
+        </div>
+      {/if}
+
       <div class="status-pill {effectiveStatus}" title={state.syncStatus === 'error' ? state.syncMessage : ''}>
         <span class="status-indicator"></span>
         <span class="status-label">{isRefreshing ? $i18n.syncRunningLabel : (state.syncStatus === 'error' && state.syncMessage ? state.syncMessage : $i18n.syncIdleLabel)}</span>
@@ -183,8 +222,25 @@
       {/if}
 
       <div class="chip-group">
-        <button class="chip-btn" type="button" on:click={handleExportCsv} title={$i18n.exportCsv}>CSV</button>
-        <button class="chip-btn" type="button" on:click={handleExportJson} title={$i18n.exportJson}>JSON</button>
+        <div class="export-dropdown-wrap">
+          <button
+            class="chip-btn"
+            type="button"
+            aria-expanded={exportMenuOpen}
+            on:click={() => exportMenuOpen = !exportMenuOpen}
+            title={$i18n.exportMenuLabel}
+          >{$i18n.exportMenuLabel} ▾</button>
+          {#if exportMenuOpen}
+            <div class="export-menu frosted-card" role="menu">
+              <button type="button" role="menuitem" on:click={handleExportDailyCsv}>{$i18n.exportDailyCsv}</button>
+              <button type="button" role="menuitem" on:click={handleExportSessionsCsv}>{$i18n.exportSessionsCsv}</button>
+              <div class="menu-sep"></div>
+              <button type="button" role="menuitem" on:click={handleExportJson}>{$i18n.exportFullJson}</button>
+              <button type="button" role="menuitem" on:click={handleExportRedactedJson}>{$i18n.exportRedactedJson}</button>
+            </div>
+          {/if}
+        </div>
+        <button class="chip-btn" type="button" on:click={cycleThemePreference} title="{$i18n.themeSwitchTitle}: {themeLabel}">{themeIcon}</button>
         <button class="chip-btn" type="button" on:click={toggleLocale} title={$i18n.langSwitchTitle}>{$i18n.langSwitchLabel}</button>
       </div>
 
@@ -214,7 +270,7 @@
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 12px;
-    overflow: hidden;
+    overflow: visible;
   }
   .top-bar::after {
     content: '';
@@ -309,8 +365,79 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--surface-subtle);
-    overflow: hidden;
+    position: relative;
   }
+  .export-dropdown-wrap {
+    position: relative;
+    display: inline-flex;
+    border-right: 1px solid var(--surface-line);
+  }
+  .export-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 158px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    background: var(--popover-bg);
+    z-index: 200;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
+  }
+  .export-menu button {
+    border: none;
+    background: transparent;
+    color: var(--text-strong);
+    text-align: left;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .export-menu button:hover {
+    background: var(--pill-active-bg);
+  }
+  .menu-sep {
+    height: 1px;
+    background: var(--surface-line);
+    margin: 3px 6px;
+  }
+  .ttl-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    height: 26px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-family: var(--code-font);
+    font-weight: 500;
+    border: 1px solid var(--surface-line);
+    background: var(--surface-subtle);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .ttl-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .ttl-warm {
+    color: var(--text-strong);
+    border-color: color-mix(in srgb, var(--accent-emerald) 38%, transparent);
+    background: color-mix(in srgb, var(--accent-emerald) 12%, transparent);
+  }
+  .ttl-warm .ttl-dot { background: var(--accent-emerald); }
+  .ttl-cooling {
+    color: var(--warm);
+    border-color: color-mix(in srgb, var(--warm) 38%, transparent);
+    background: color-mix(in srgb, var(--warm) 12%, transparent);
+  }
+  .ttl-cooling .ttl-dot { background: var(--warm); animation: pulse 1.2s infinite; }
+  .ttl-cold .ttl-dot { background: var(--muted-soft); }
   .chip-btn {
     border: none;
     border-right: 1px solid var(--surface-line);

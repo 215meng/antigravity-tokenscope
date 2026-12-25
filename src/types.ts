@@ -109,6 +109,22 @@ export type DashboardSession = {
   latestDelta: TokenBreakdown;
   recentTotals: number[];
   snapshotCount: number;
+  // v1.5.0 optional enrichment fields
+  costUsd?: number;
+  cacheHitRate?: number;
+  primaryModel?: string;
+  models?: string[];
+  workspaceUri?: string;
+  workspaceName?: string;
+  projectId?: string;
+  parentSessionId?: string;
+  isSubagent?: boolean;
+  agentName?: string;
+  nestingDepth?: number;
+  hostStatus?: string;
+  subagentCount?: number;
+  rollupTokens?: number;
+  rollupCostUsd?: number;
 };
 
 export type ActivityHeatmapBin = {
@@ -122,6 +138,8 @@ export type ActivityHeatmapBin = {
   reasoningTokens: number;
   costUsd: number;
   messageCount: number;
+  topModel?: string;
+  modelTokens?: Record<string, number>;
 };
 
 export type SourceBreakdown = {
@@ -145,6 +163,36 @@ export type ModelUsageBreakdown = {
   costUsd?: number;
   pricingStatus: 'priced' | 'unpriced';
   pricingNote?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  cacheHitRate?: number;
+  effectiveUsdPer1M?: number;
+  estimatedCacheSavingsUsd?: number;
+};
+
+export type WorkspaceUsageBreakdown = {
+  workspaceUri: string;
+  workspaceName: string;
+  totalTokens: number;
+  costUsd: number;
+  sessionCount: number;
+  topLevelSessionCount: number;
+  subagentSessionCount: number;
+  cacheHitRate: number;
+  lastModifiedMs: number;
+};
+
+export type DashboardDiagnostics = {
+  stateFileBytes?: number;
+  dedupIndexBytes?: number;
+  archiveFileCount?: number;
+  titleCoveragePct?: number;
+  totalSnapshots?: number;
+  summariesDbAvailable?: boolean;
+  pricingSource?: 'litellm' | 'baseline' | 'mixed' | 'unavailable';
 };
 
 export type DashboardPricingSummary = {
@@ -170,6 +218,7 @@ export type DashboardAnalytics = {
   modeBreakdown: ModeBreakdown[];
   modelUsage: ModelUsageBreakdown[];
   rpcCoverage: RpcCoverageBreakdown;
+  workspaceUsage?: WorkspaceUsageBreakdown[];
 };
 
 export type DashboardState = {
@@ -200,6 +249,34 @@ export type DashboardState = {
   };
   pricing: DashboardPricingSummary;
   analytics: DashboardAnalytics;
+  diagnostics?: DashboardDiagnostics;
+};
+
+export type SessionQueryFilter = 'all' | 'active' | 'archived' | 'reported' | 'estimated';
+export type SessionQuerySortKey = 'recent' | 'total' | 'cost' | 'messages' | 'delta' | 'cacheHit';
+export type SessionQueryViewMode = 'flat' | 'grouped';
+
+export type SessionQueryParams = {
+  query?: string;
+  filter?: SessionQueryFilter;
+  workspace?: string;
+  model?: string;
+  hideSubagents?: boolean;
+  viewMode?: SessionQueryViewMode;
+  sortKey?: SessionQuerySortKey;
+  sortDesc?: boolean;
+  page?: number;
+  pageSize?: number;
+};
+
+export type SessionQueryResult = {
+  items: DashboardSession[];
+  totalFiltered: number;
+  totalSessions: number;
+  page: number;
+  pageSize: number;
+  workspaceOptions: Array<{ uri: string; name: string; count: number }>;
+  modelOptions: Array<{ model: string; count: number }>;
 };
 
 export type WebviewToExtensionMessage =

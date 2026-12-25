@@ -16,6 +16,22 @@
       ? $i18n.exportPipelineRunningMsg
       : state.exportStatus.message;
 
+  function formatBytes(bytes: number | undefined): string {
+    if (!bytes || bytes <= 0) return '—';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  $: diagnostics = state.diagnostics;
+  $: pricingSourceText = diagnostics?.pricingSource === 'litellm'
+    ? $i18n.pricingSourceLitellm
+    : diagnostics?.pricingSource === 'baseline'
+      ? $i18n.pricingSourceBaseline
+      : diagnostics?.pricingSource === 'mixed'
+        ? $i18n.pricingSourceMixed
+        : $i18n.pricingSourceUnavailable;
+
   function handleExportAll() {
     vscodeApi.postMessage({ type: 'dashboard/exportAll' });
   }
@@ -69,6 +85,34 @@
         {/if}
       </div>
     </div>
+
+    {#if diagnostics}
+      <div class="status-card diagnostics-card">
+        <div class="diag-title">{$i18n.diagnosticsTitle}</div>
+        <div class="status-footer">
+          <div class="kv-row">
+            <span class="footer-label">{$i18n.stateSizeLabel}</span>
+            <span class="footer-value">{formatBytes(diagnostics.stateFileBytes)}</span>
+          </div>
+          <div class="kv-row">
+            <span class="footer-label">{$i18n.dedupSizeLabel}</span>
+            <span class="footer-value">{formatBytes(diagnostics.dedupIndexBytes)}</span>
+          </div>
+          <div class="kv-row">
+            <span class="footer-label">{$i18n.titleCoverageLabel}</span>
+            <span class="footer-value">{diagnostics.titleCoveragePct !== undefined ? `${diagnostics.titleCoveragePct.toFixed(1)}%` : '—'}</span>
+          </div>
+          <div class="kv-row">
+            <span class="footer-label">{$i18n.snapshotsCountLabel}</span>
+            <span class="footer-value">{diagnostics.totalSnapshots ?? '—'}</span>
+          </div>
+          <div class="kv-row">
+            <span class="footer-label">{$i18n.pricingSourceLabel}</span>
+            <span class="footer-value">{pricingSourceText}</span>
+          </div>
+        </div>
+      </div>
+    {/if}
 
     {#if confirmReset}
       <div class="confirm-box">
@@ -216,6 +260,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .diagnostics-card {
+    padding: 10px 12px;
+  }
+  .diag-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-strong);
+    margin-bottom: 6px;
   }
   .action-row {
     display: flex;

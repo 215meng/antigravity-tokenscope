@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { TokenBreakdown } from '../../types';
-  import { formatNumber } from '../lib/formatters';
+  import type { ActivityHeatmapBin, TokenBreakdown } from '../../types';
+  import { formatCompact, formatNumber, formatUsd } from '../lib/formatters';
+  import { formatModelDisplayName } from '../../modelAliases';
   import { i18n } from '../lib/i18n';
 
   export let breakdown: TokenBreakdown;
@@ -8,26 +9,39 @@
   export let monthBreakdown: TokenBreakdown | undefined = undefined;
   export let monthLabel = '';
   export let last30DaysBreakdown: TokenBreakdown | undefined = undefined;
+  export let selectedDayBin: ActivityHeatmapBin | null = null;
+  export let onClearSelectedDay: (() => void) | undefined = undefined;
+  export let totalCacheSavingsUsd = 0;
 
   type BreakdownPeriod = 'today' | 'month' | '30d';
   let activePeriod: BreakdownPeriod = 'today';
 
-  $: activeBreakdown = activePeriod === 'month' && monthBreakdown
-    ? monthBreakdown
-    : activePeriod === '30d' && last30DaysBreakdown
-      ? last30DaysBreakdown
-      : breakdown;
-  $: activeDateMeta = activePeriod === 'month'
-    ? (monthLabel || $i18n.periodMonth)
-    : activePeriod === '30d'
-      ? $i18n.period30d
-      : (dateLabel ? `${$i18n.todayPrefix} (${dateLabel})` : $i18n.todayPrefix);
-  $: activeFocusLabel = activePeriod === 'month'
-    ? $i18n.monthlyCumulative
-    : activePeriod === '30d'
-      ? $i18n.last30Days
-      : $i18n.todayFocus;
-  $: hasSwitcher = Boolean(monthBreakdown || last30DaysBreakdown);
+  $: isDayPinned = selectedDayBin !== null;
+  $: activeBreakdown = isDayPinned && selectedDayBin
+    ? selectedDayBin
+    : activePeriod === 'month' && monthBreakdown
+      ? monthBreakdown
+      : activePeriod === '30d' && last30DaysBreakdown
+        ? last30DaysBreakdown
+        : breakdown;
+  $: activeDateMeta = isDayPinned && selectedDayBin
+    ? `${$i18n.selectedDayPrefix} · ${selectedDayBin.date}`
+    : activePeriod === 'month'
+      ? (monthLabel || $i18n.periodMonth)
+      : activePeriod === '30d'
+        ? $i18n.period30d
+        : (dateLabel ? `${$i18n.todayPrefix} (${dateLabel})` : $i18n.todayPrefix);
+  $: activeFocusLabel = isDayPinned && selectedDayBin
+    ? selectedDayBin.date
+    : activePeriod === 'month'
+      ? $i18n.monthlyCumulative
+      : activePeriod === '30d'
+        ? $i18n.last30Days
+        : $i18n.todayFocus;
+  $: hasSwitcher = !isDayPinned && Boolean(monthBreakdown || last30DaysBreakdown);
+  $: pinnedModels = isDayPinned && selectedDayBin?.modelTokens
+    ? Object.entries(selectedDayBin.modelTokens).slice(0, 4)
+    : [];
 
   $: cacheTokens = activeBreakdown.cacheReadTokens + activeBreakdown.cacheWriteTokens;
   $: categorizedTotal = activeBreakdown.inputTokens + activeBreakdown.outputTokens + cacheTokens + activeBreakdown.reasoningTokens;
@@ -50,7 +64,9 @@
       <h2 class="section-title">{$i18n.tokenBreakdownTitle}</h2>
       <div class="card-meta">{activeDateMeta}</div>
     </div>
-    {#if hasSwitcher}
+    {#if isDayPinned && onClearSelectedDay}
+      <button class="clear-day-btn" type="button" on:click={onClearSelectedDay}>× {$i18n.clearSelectedDay}</button>
+    {:else if hasSwitcher}
       <div class="period-tabs" role="tablist">
         <button class="period-tab" class:active={activePeriod === 'today'} type="button" on:click={() => activePeriod = 'today'}>{$i18n.periodToday}</button>
         {#if monthBreakdown}
@@ -105,6 +121,23 @@
         <span>· {formatPct(categorizedTotal / Math.max(activeBreakdown.totalTokens, 1) * 100)} {$i18n.classifiedPct}</span>
       {/if}
     </div>
+
+    {#if pinnedModels.length > 0}
+      <div class="pinned-models">
+        <div class="pinned-title">{$i18n.topModelLabel}</div>
+        {#each pinnedModels as [m, tok]}
+          <div class="pinned-row">
+            <span class="pinned-name">{formatModelDisplayName(m)}</span>
+            <span class="pinned-val">{formatCompact(tok)}</span>
+          </div>
+        {/each}
+      </div>
+    {:else if totalCacheSavingsUsd > 0.01}
+      <div class="savings-pill">
+        <span>{$i18n.cacheSavingsLabel}</span>
+        <strong>{formatUsd(totalCacheSavingsUsd)}</strong>
+      </div>
+    {/if}
   </div>
 </article>
 
@@ -305,5 +338,64 @@
     color: var(--muted);
     font-size: 11px;
     padding-top: 2px;
+  }
+  .clear-day-btn {
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent-text);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .pinned-models {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 9px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    border: 1px solid var(--surface-line);
+  }
+  .pinned-title {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 1px;
+  }
+  .pinned-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .pinned-name {
+    font-family: var(--code-font);
+    color: var(--text-strong);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pinned-val {
+    font-family: var(--code-font);
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .savings-pill {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent-emerald) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-emerald) 28%, transparent);
+    font-size: 11px;
+    color: var(--text);
+  }
+  .savings-pill strong {
+    font-family: var(--code-font);
+    color: var(--text-strong);
   }
 </style>

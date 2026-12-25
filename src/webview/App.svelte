@@ -10,6 +10,7 @@
   import UsageTrendChart from './components/UsageTrendChart.svelte';
   import ActivityHeatmap from './components/ActivityHeatmap.svelte';
   import ModelUsage from './components/ModelUsage.svelte';
+  import WorkspaceBreakdown from './components/WorkspaceBreakdown.svelte';
   import SourceModeBreakdown from './components/SourceModeBreakdown.svelte';
   import TokenBreakdownPanel from './components/TokenBreakdownPanel.svelte';
   import SystemStatus from './components/SystemStatus.svelte';
@@ -24,9 +25,24 @@
   let todayKey = getLocalDateKey(todayDate);
   let dayCheckTimer: ReturnType<typeof setInterval> | null = null;
   let activeTab: DashboardTab = 'overview';
+  let selectedDate: string | null = null;
+  let drillWorkspace = '';
+  let drillModel = '';
 
   function handleTabChange(nextTab: DashboardTab) {
     activeTab = nextTab;
+  }
+
+  function handleDrillWorkspace(workspaceUri: string) {
+    drillWorkspace = workspaceUri;
+    drillModel = '';
+    activeTab = 'sessions';
+  }
+
+  function handleDrillModel(model: string) {
+    drillModel = model;
+    drillWorkspace = '';
+    activeTab = 'sessions';
   }
 
   onMount(() => {
@@ -49,6 +65,12 @@
   });
 
   $: insights = $dashboardState ? deriveDashboardInsights($dashboardState, todayDate) : null;
+  $: selectedDayBin = selectedDate && insights
+    ? insights.analytics.activityHeatmap.find((b) => b.date === selectedDate) ?? null
+    : null;
+  $: totalCacheSavingsUsd = insights
+    ? insights.analytics.modelUsage.reduce((sum, m) => sum + (m.estimatedCacheSavingsUsd ?? 0), 0)
+    : 0;
 </script>
 
 {#if insights}
@@ -82,9 +104,17 @@
 
         <div class="dashboard-grid">
           <section aria-label="Analysis Canvas" class="analysis-canvas">
-            <UsageTrendChart heatmap={insights.analytics.activityHeatmap} />
-            <ActivityHeatmap heatmap={insights.analytics.activityHeatmap} />
-            <ModelUsage models={insights.analytics.modelUsage} />
+            <UsageTrendChart
+              heatmap={insights.analytics.activityHeatmap}
+              {selectedDate}
+              onSelectDate={(d) => selectedDate = d}
+            />
+            <ActivityHeatmap
+              heatmap={insights.analytics.activityHeatmap}
+              {selectedDate}
+              onSelectDate={(d) => selectedDate = d}
+            />
+            <ModelUsage models={insights.analytics.modelUsage} onSelectModel={handleDrillModel} />
           </section>
 
           <aside aria-label="Operations Rail" class="operations-rail">
@@ -94,12 +124,27 @@
               monthBreakdown={insights.monthlyUsage}
               monthLabel={insights.monthlyUsage.label}
               last30DaysBreakdown={insights.last30DaysUsage}
+              {selectedDayBin}
+              onClearSelectedDay={() => selectedDate = null}
+              {totalCacheSavingsUsd}
             />
+            {#if (insights.analytics.workspaceUsage?.length ?? 0) > 0}
+              <WorkspaceBreakdown
+                workspaces={insights.analytics.workspaceUsage ?? []}
+                onSelectWorkspace={handleDrillWorkspace}
+              />
+            {/if}
           </aside>
         </div>
       {:else if activeTab === 'sessions'}
         <section aria-label="Session Deck" class="session-deck">
-          <SessionLeaderboard sessions={insights.sortedSessions} totalSessionCount={insights.summary.sessionCount} />
+          <SessionLeaderboard
+            sessions={insights.sortedSessions}
+            totalSessionCount={insights.summary.sessionCount}
+            initialWorkspace={drillWorkspace}
+            initialModel={drillModel}
+            onClearExternalFilters={() => { drillWorkspace = ''; drillModel = ''; }}
+          />
         </section>
       {:else}
         <section aria-label="System Status & Coverage" class="system-grid">

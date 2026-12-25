@@ -139,6 +139,36 @@ describe('mcp/toolHandlers', () => {
     expect(resetRes.content[0]?.text).toContain('2 session cache');
   });
 
+  it('supports app_list_sessions pagination/filtering and app_export_sessions with optional redaction', async () => {
+    const controller = createController(60);
+    const listRes = await dispatchMcpToolCall(controller, 'app_list_sessions', {
+      filter: 'active',
+      sortKey: 'total',
+      page: 2,
+      pageSize: 15
+    });
+    expect(listRes.isError).toBeUndefined();
+    const listPayload = listRes.structuredContent as {
+      items: DashboardSession[];
+      totalFiltered: number;
+      totalSessions: number;
+      page: number;
+      pageSize: number;
+    };
+    expect(listPayload.totalSessions).toBe(60);
+    expect(listPayload.totalFiltered).toBe(50);
+    expect(listPayload.items.length).toBe(15);
+    expect(listPayload.page).toBe(2);
+
+    const exportCsv = await dispatchMcpToolCall(controller, 'app_export_sessions', { format: 'csv', redacted: true });
+    expect(exportCsv.isError).toBeUndefined();
+    const csvPayload = exportCsv.structuredContent as { payload: string; fileName: string; redacted: boolean };
+    expect(csvPayload.redacted).toBe(true);
+    expect(csvPayload.fileName).toContain('redacted');
+    expect(csvPayload.payload).toContain('costUsd');
+    expect(csvPayload.payload).toContain('[redacted session]');
+  });
+
   it('returns isError for unknown tool name', async () => {
     const controller = createController(2);
     const res = await dispatchMcpToolCall(controller, 'nonexistent_tool', {});

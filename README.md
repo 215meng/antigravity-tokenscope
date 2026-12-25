@@ -33,7 +33,7 @@ Ever wondered how many tokens your Antigravity agents actually consumed **today*
 | **Native Workflow** | Built right into Antigravity's left sidebar (`global`), right aux pane (`aux_pane`), and chat with instant EN/中文 switching | Requires switching to VS Code, external shells, or fragile overlay hacks |
 | **Visual Craft & Readability** | Frosted matte glass **Light & Dark themes**, offline embedded **Inter + JetBrains Mono** fonts, streamlined **`Overview / Sessions / System`** 3-tab layout | Raw unstyled logs, cramped tables, or broken system font fallbacks |
 | **Accounting Accuracy** | Orthogonal Thinking/Output split, cross-session `responseId` arbitration, reverted-branch fusion | Double-counts reasoning tokens, retries, and cloned subagent history (2x–5x inflated) |
-| **Deep Analytics & Export** | Hero **Today / Month** cards with sparklines, smooth **`7d / 30d / 90d`** trend chart (`Tokens / Cost / Cache Hit`), 10-step heatmap, session search/filter/pagination, one-click **CSV / JSON** export | Mixes multi-day sessions into the latest day or offers no exportable report |
+| **Deep Analytics & Export** | Hero **Today / Month** cards with sparklines, burn-rate & streak badges, smooth **`7d / 30d / 90d / 180d`** trend chart with day cross-linking, **Workspace Attribution**, **subagent rollups**, 5m **Cache TTL** indicator, full-history session search/filter/pagination, and **Daily CSV / Sessions CSV / JSON / Redacted JSON** export | Mixes multi-day sessions into the latest day or offers no exportable report |
 | **Incremental Performance** | 4-layer incremental engine (`< 1ms` warm dashboard read, `~100ms` single-session incremental dedup across 900+ sessions) | Re-scans full history on every open or blocks UI on cold reads |
 | **Privacy** | 100% local parsing & `127.0.0.1` loopback-only RPC; zero telemetry | Often requires external proxies, cloud sync, or open debugging ports |
 
@@ -43,10 +43,10 @@ Ever wondered how many tokens your Antigravity agents actually consumed **today*
 
 1. **Left Sidebar Global Dashboard (`TokenScope`)**
    Full-page Svelte 5 observatory organized into three clean frosted tabs:
-   - **Overview**: Dual **Today / Monthly Cumulative** focal cards (with real-data mini sparklines & micro ruler ticks), 4-column metric strip, smooth **`7d / 30d / 90d`** Daily Trend Chart with crosshair reticle, interactive **Daily Activity Heatmap**, sortable **Model Distribution**, and **Token Mix** (`Today / Month / 30d` switcher).
-   - **Sessions**: Searchable, filterable (`All / Active / Archived / Reported / Estimated`), sortable, and paginated session ledger with truncation notices.
-   - **System**: Ingestion coverage, RPC export pipeline controls (**Force Export All** / **Reset Cache**), runtime config, and accounting spec.
-   Plus one-click **CSV (UTF-8 BOM) / JSON** export and instant **EN / 中文** switching in the floating header bar.
+   - **Overview**: Dual **Today / Monthly Cumulative** focal cards (with sparklines, day-over-day delta, streak, & burn rate), 4-column metric strip, smooth **`7d / 30d / 90d / 180d`** Daily Trend Chart (average line, date cross-linking), interactive **Daily Activity Heatmap**, **Model Distribution** (cache hit %, `$/1M` rate, click-to-filter), **Workspace Attribution**, and **Token Mix** (with cache savings estimate).
+   - **Sessions**: Full-history server-queried ledger (`app_list_sessions`) with **`Flat / Grouped`** subagent rollup views, workspace/model filters, cost & cache hit columns, inline breakdown details, and pagination.
+   - **System**: Ingestion coverage, storage & title-coverage diagnostics, RPC export pipeline controls (**Force Export All** / **Reset Cache**), runtime config, and accounting spec.
+   Plus live **5m Prompt Cache TTL** indicator, **`Auto / Light / Dark`** theme switcher, **Daily CSV / Sessions CSV / JSON / Redacted JSON** export menu, and instant **EN / 中文** switching in the floating header bar.
 2. **Right Auxiliary Pane (`Token 用量`)**
    Open from the side pane `+` menu for a persistent compact frosted companion card highlighting **Today**, **This Month**, **Token Mix**, **Model Distribution**, a 30-day mini heatmap, and recent sessions while you chat.
 3. **Conversational Queries (Bundled Skill)**
@@ -63,7 +63,7 @@ Ever wondered how many tokens your Antigravity agents actually consumed **today*
 
 ### Option A — Prebuilt Release ZIP (Recommended, Zero Build)
 
-1. Download `antigravity-tokenscope-v1.4.0.zip` from the [Latest Release](https://github.com/215meng/antigravity-tokenscope/releases/latest).
+1. Download `antigravity-tokenscope-v1.5.0.zip` from the [Latest Release](https://github.com/215meng/antigravity-tokenscope/releases/latest).
 2. Extract it into `~/.gemini/config/plugins/antigravity-token-monitor/` (Windows: `%USERPROFILE%\.gemini\config\plugins\antigravity-token-monitor\`).
 3. Reload Antigravity (or refresh MCP servers in Plugins Manager) and open **TokenScope**.
 

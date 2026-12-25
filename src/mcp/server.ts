@@ -187,7 +187,7 @@ export async function startMcpServer(): Promise<void> {
   const server = new Server(
     {
       name: 'antigravity-token-monitor',
-      version: '1.4.1'
+      version: '1.5.0'
     },
     {
       capabilities: {
@@ -348,6 +348,48 @@ export async function startMcpServer(): Promise<void> {
         title: 'Get Full Dashboard State',
         description: 'App-only tool returning complete DashboardState JSON.',
         inputSchema: { type: 'object', properties: {} },
+        _meta: {
+          ui: {
+            visibility: ['app']
+          }
+        }
+      },
+      {
+        name: 'app_list_sessions',
+        title: 'Query Paginated Sessions',
+        description: 'App-only tool querying all tracked sessions with search, workspace/model filter, subagent grouping, sort, and pagination.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: { type: 'string' },
+            filter: { type: 'string', enum: ['all', 'active', 'archived', 'reported', 'estimated'] },
+            workspace: { type: 'string' },
+            model: { type: 'string' },
+            hideSubagents: { type: 'boolean' },
+            viewMode: { type: 'string', enum: ['flat', 'grouped'] },
+            sortKey: { type: 'string', enum: ['recent', 'total', 'cost', 'messages', 'delta', 'cacheHit'] },
+            sortDesc: { type: 'boolean' },
+            page: { type: 'number' },
+            pageSize: { type: 'number' }
+          }
+        },
+        _meta: {
+          ui: {
+            visibility: ['app']
+          }
+        }
+      },
+      {
+        name: 'app_export_sessions',
+        title: 'Export Full Sessions',
+        description: 'App-only tool exporting all tracked sessions as CSV or JSON with optional redaction.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            format: { type: 'string', enum: ['csv', 'json'] },
+            redacted: { type: 'boolean' }
+          }
+        },
         _meta: {
           ui: {
             visibility: ['app']

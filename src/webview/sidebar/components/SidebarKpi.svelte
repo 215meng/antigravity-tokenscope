@@ -2,6 +2,7 @@
   import type { DashboardState } from '../../../types';
   import { createEmptyPeriodUsage, type PeriodUsageSummary } from '../../../core/usageSummary';
   import { formatCompact, formatUsd } from '../../lib/formatters';
+  import { computeCacheTtlFreshness } from '../../lib/deriveDashboardInsights';
   import { i18n } from '../../lib/i18n';
 
   export let summary: DashboardState['summary'];
@@ -9,7 +10,12 @@
   export let monthlyUsage: PeriodUsageSummary = createEmptyPeriodUsage();
   export let todayUsage: PeriodUsageSummary = createEmptyPeriodUsage();
   export let lastActivityAt: number | undefined = undefined;
-  $: _hasLastActivity = typeof lastActivityAt === 'number' && lastActivityAt > 0;
+  $: ttl = computeCacheTtlFreshness(lastActivityAt);
+  $: ttlText = ttl.state === 'warm'
+    ? $i18n.ttlWarmLabel
+    : ttl.state === 'cooling'
+      ? $i18n.ttlCoolingLabel
+      : $i18n.ttlColdLabel;
 </script>
 
 <section class="kpi-section">
@@ -68,6 +74,12 @@
   <div class="kpi-meta">
     {$i18n.sessionMetaSummary(summary.sessionCount, summary.archivedSessionCount, summary.estimatedSessionCount)}
   </div>
+  {#if ttl.state !== 'idle'}
+    <div class="ttl-bar ttl-{ttl.state}" title={$i18n.ttlActiveHint}>
+      <span class="ttl-dot"></span>
+      <span>Prompt Cache · {ttlText}</span>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -183,6 +195,38 @@
     text-align: center;
     padding: 1px var(--spacing-xs) 0;
   }
+  .ttl-bar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-family: var(--code-font);
+    border: 1px solid var(--surface-line);
+    background: var(--surface-subtle);
+    color: var(--muted);
+    margin: 0 auto;
+  }
+  .ttl-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+  .ttl-warm {
+    color: var(--text-strong);
+    border-color: color-mix(in srgb, var(--accent-emerald) 38%, transparent);
+    background: color-mix(in srgb, var(--accent-emerald) 10%, transparent);
+  }
+  .ttl-warm .ttl-dot { background: var(--accent-emerald); }
+  .ttl-cooling {
+    color: var(--warm);
+    border-color: color-mix(in srgb, var(--warm) 38%, transparent);
+    background: color-mix(in srgb, var(--warm) 10%, transparent);
+  }
+  .ttl-cooling .ttl-dot { background: var(--warm); }
+  .ttl-cold .ttl-dot { background: var(--muted-soft); }
 
   @media (max-width: 260px) {
     .dual-focal-grid {

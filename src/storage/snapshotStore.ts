@@ -5,6 +5,13 @@ import { PersistedSessionState, PersistedState } from '../types';
 const STATE_FILE_NAME = 'monitor-state.json';
 const ARCHIVE_FILE_PREFIX = 'monitor-state.archive-';
 const ARCHIVE_FILE_SUFFIX = '.json';
+export const DEFAULT_PERSISTED_SNAPSHOT_LIMIT = 24;
+
+export type StorageDiskStats = {
+  stateFileBytes: number;
+  archiveFileCount: number;
+  archiveTotalBytes: number;
+};
 
 export class SnapshotStore {
   private savingPromise: Promise<void> | null = null;
@@ -98,6 +105,39 @@ export class SnapshotStore {
     this.clearRequested = false;
   }
 
+  async getDiskStats(): Promise<StorageDiskStats> {
+    const storageDir = this.getStorageDirectoryPath();
+    let stateFileBytes = 0;
+    try {
+      const st = await fs.stat(this.getStateFilePath());
+      if (st.isFile()) {
+        stateFileBytes = st.size;
+      }
+    } catch {
+      stateFileBytes = 0;
+    }
+
+    let archiveFileCount = 0;
+    let archiveTotalBytes = 0;
+    try {
+      const archivePaths = await this.listArchiveFilePaths(storageDir);
+      archiveFileCount = archivePaths.length;
+      const stats = await Promise.all(archivePaths.map(async (filePath) => {
+        try {
+          const st = await fs.stat(filePath);
+          return st.isFile() ? st.size : 0;
+        } catch {
+          return 0;
+        }
+      }));
+      archiveTotalBytes = stats.reduce((sum, s) => sum + s, 0);
+    } catch {
+      // Ignore missing directory
+    }
+
+    return { stateFileBytes, archiveFileCount, archiveTotalBytes };
+  }
+
   private async performSave(state: PersistedState): Promise<void> {
     const storageDir = this.getStorageDirectoryPath();
     await fs.mkdir(storageDir, { recursive: true });
@@ -106,20 +146,21 @@ export class SnapshotStore {
     const archivedByMonth = new Map<string, PersistedState['sessions']>();
 
     for (const [sessionId, session] of Object.entries(state.sessions)) {
-      if (session.lifecycle.status === 'archived') {
-        const archiveMonth = resolveArchiveMonth(session);
+      const trimmedSession = trimSessionSnapshots(session, DEFAULT_PERSISTED_SNAPSHOT_LIMIT);
+      if (trimmedSession.lifecycle.status === 'archived') {
+        const archiveMonth = resolveArchiveMonth(trimmedSession);
         const bucket = archivedByMonth.get(archiveMonth) ?? {};
-        bucket[sessionId] = session;
+        bucket[sessionId] = trimmedSession;
         archivedByMonth.set(archiveMonth, bucket);
         continue;
       }
 
-      activeSessions[sessionId] = session;
+      activeSessions[sessionId] = trimmedSession;
     }
 
     await writeAtomic(
       this.getStateFilePath(),
-      JSON.stringify({ lastPollAt: state.lastPollAt, sessions: activeSessions }, null, 2)
+      JSON.stringify({ lastPollAt: state.lastPollAt, sessions: activeSessions })
     );
 
     const reactivatedMonths = new Set<string>();
@@ -169,7 +210,7 @@ export class SnapshotStore {
           }
           continue;
         }
-        await writeAtomic(filePath, JSON.stringify({ sessions: mergedShard }, null, 2));
+        await writeAtomic(filePath, JSON.stringify({ sessions: mergedShard }));
         this.savedArchiveDigestByMonth.set(archiveMonth, mergedDigest);
         const writtenStat = await readFileStatKey(filePath);
         if (writtenStat) {
@@ -314,6 +355,16 @@ async function readFileStatKey(filePath: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+function trimSessionSnapshots(session: PersistedSessionState, maxSnapshots: number): PersistedSessionState {
+  if (!Array.isArray(session.snapshots) || session.snapshots.length <= maxSnapshots) {
+    return session;
+  }
+  return {
+    ...session,
+    snapshots: session.snapshots.slice(-maxSnapshots)
+  };
 }
 
 function getSessionFreshnessMs(session: PersistedSessionState): number {
