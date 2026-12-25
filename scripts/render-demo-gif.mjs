@@ -67,7 +67,13 @@ function buildDemoDashboardState(extraTodayTokens = 0) {
       cacheWriteTokens: 0,
       reasoningTokens,
       costUsd,
-      messageCount: msgCount
+      messageCount: msgCount,
+      topModel: offset % 3 === 0 ? 'gemini-4-hydrogen' : 'gemini-3.8-flash',
+      modelTokens: {
+        'gemini-3.8-flash': Math.round(total * 0.54),
+        'gemini-4-hydrogen': Math.round(total * 0.28),
+        'gemini-4-neon': Math.round(total * 0.18)
+      }
     });
   }
 
@@ -164,7 +170,16 @@ function buildDemoDashboardState(extraTodayTokens = 0) {
         Math.round(item.total * 0.85),
         item.total
       ],
-      snapshotCount: 14
+      snapshotCount: 14,
+      costUsd: Number(((input * 1.2 + output * 8 + reasoning * 8 + cacheRead * 0.15) / 1_000_000).toFixed(2)),
+      cacheHitRate: Number(((cacheRead / Math.max(1, input + cacheRead)) * 100).toFixed(1)),
+      primaryModel: item.status === 'active' ? 'gemini-4-hydrogen' : 'gemini-3.8-flash',
+      models: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+      workspaceUri: 'file:///demo/antigravity/tokenscope',
+      workspaceName: 'antigravity/tokenscope',
+      subagentCount: item.sessionId === 'demo-inc-dedup-engine' ? 4 : 0,
+      rollupTokens: item.sessionId === 'demo-inc-dedup-engine' ? item.total + 11_200_000 : undefined,
+      rollupCostUsd: item.sessionId === 'demo-inc-dedup-engine' ? 21.84 : undefined
     };
   });
 
@@ -216,11 +231,17 @@ function buildDemoDashboardState(extraTodayTokens = 0) {
         { mode: 'reported', sessionCount: 783, changedSessionCount: 2, totalTokens }
       ],
       modelUsage: [
-        { model: 'gemini-3.8-flash', totalTokens: Math.round(totalTokens * 0.56), sessionCount: 420, costUsd: Number((totalCost * 0.42).toFixed(2)), pricingStatus: 'priced' },
-        { model: 'gemini-4-hydrogen', totalTokens: Math.round(totalTokens * 0.24), sessionCount: 215, costUsd: Number((totalCost * 0.28).toFixed(2)), pricingStatus: 'priced' },
-        { model: 'gemini-4-neon', totalTokens: Math.round(totalTokens * 0.11), sessionCount: 92, costUsd: Number((totalCost * 0.19).toFixed(2)), pricingStatus: 'priced' },
-        { model: 'claude-4.6-sonnet', totalTokens: Math.round(totalTokens * 0.06), sessionCount: 38, costUsd: Number((totalCost * 0.09).toFixed(2)), pricingStatus: 'priced' },
-        { model: 'gpt-oss-120b', totalTokens: Math.round(totalTokens * 0.03), sessionCount: 18, costUsd: Number((totalCost * 0.02).toFixed(2)), pricingStatus: 'priced' }
+        { model: 'gemini-3.8-flash', totalTokens: Math.round(totalTokens * 0.56), sessionCount: 420, costUsd: Number((totalCost * 0.42).toFixed(2)), pricingStatus: 'priced', cacheHitRate: 88.2, effectiveUsdPer1M: 0.19, estimatedCacheSavingsUsd: Number((totalCost * 1.8).toFixed(2)) },
+        { model: 'gemini-4-hydrogen', totalTokens: Math.round(totalTokens * 0.24), sessionCount: 215, costUsd: Number((totalCost * 0.28).toFixed(2)), pricingStatus: 'priced', cacheHitRate: 87.4, effectiveUsdPer1M: 0.31, estimatedCacheSavingsUsd: Number((totalCost * 1.1).toFixed(2)) },
+        { model: 'gemini-4-neon', totalTokens: Math.round(totalTokens * 0.11), sessionCount: 92, costUsd: Number((totalCost * 0.19).toFixed(2)), pricingStatus: 'priced', cacheHitRate: 79.6, effectiveUsdPer1M: 0.88, estimatedCacheSavingsUsd: Number((totalCost * 0.5).toFixed(2)) },
+        { model: 'claude-4.6-sonnet', totalTokens: Math.round(totalTokens * 0.06), sessionCount: 38, costUsd: Number((totalCost * 0.09).toFixed(2)), pricingStatus: 'priced', cacheHitRate: 74.1, effectiveUsdPer1M: 1.42, estimatedCacheSavingsUsd: Number((totalCost * 0.22).toFixed(2)) },
+        { model: 'gpt-oss-120b', totalTokens: Math.round(totalTokens * 0.03), sessionCount: 18, costUsd: Number((totalCost * 0.02).toFixed(2)), pricingStatus: 'priced', cacheHitRate: 82.0, effectiveUsdPer1M: 0.09, estimatedCacheSavingsUsd: Number((totalCost * 0.08).toFixed(2)) }
+      ],
+      workspaceUsage: [
+        { workspaceUri: 'file:///demo/tokenscope', workspaceName: 'antigravity/tokenscope', totalTokens: Math.round(totalTokens * 0.42), costUsd: Number((totalCost * 0.44).toFixed(2)), sessionCount: 28, topLevelSessionCount: 6, subagentSessionCount: 22, cacheHitRate: 88.4, lastModifiedMs: nowMs - 60_000 },
+        { workspaceUri: 'file:///demo/analytics', workspaceName: 'quant-research', totalTokens: Math.round(totalTokens * 0.31), costUsd: Number((totalCost * 0.29).toFixed(2)), sessionCount: 19, topLevelSessionCount: 5, subagentSessionCount: 14, cacheHitRate: 85.9, lastModifiedMs: nowMs - 480_000 },
+        { workspaceUri: 'file:///demo/desktop', workspaceName: 'desktop-agent', totalTokens: Math.round(totalTokens * 0.17), costUsd: Number((totalCost * 0.16).toFixed(2)), sessionCount: 12, topLevelSessionCount: 4, subagentSessionCount: 8, cacheHitRate: 91.2, lastModifiedMs: nowMs - 1_500_000 },
+        { workspaceUri: 'file:///demo/docs', workspaceName: 'docs-site', totalTokens: Math.round(totalTokens * 0.10), costUsd: Number((totalCost * 0.11).toFixed(2)), sessionCount: 7, topLevelSessionCount: 3, subagentSessionCount: 4, cacheHitRate: 84.3, lastModifiedMs: nowMs - 3_600_000 }
       ],
       rpcCoverage: {
         trackedSessions: 783,
@@ -228,6 +249,15 @@ function buildDemoDashboardState(extraTodayTokens = 0) {
         skippedSessions: 0,
         changedSessions: extraTodayTokens > 0 ? 2 : 1
       }
+    },
+    diagnostics: {
+      stateFileBytes: 1_798_411,
+      dedupIndexBytes: 6_406_564,
+      archiveFileCount: 2,
+      titleCoveragePct: 76.8,
+      totalSnapshots: 5350,
+      summariesDbAvailable: true,
+      pricingSource: 'litellm'
     }
   };
 }
@@ -473,7 +503,7 @@ function buildStageHtml() {
     <header class="hud-topbar">
       <div class="hud-left">
         <span class="hud-dot"></span>
-        <span>ANTIGRAVITY TOKENSCOPE v1.4.0</span>
+        <span>ANTIGRAVITY TOKENSCOPE v1.5.0</span>
       </div>
       <div id="hudScene" class="hud-scene">01 // FROSTED TELEMETRY</div>
       <div class="hud-right">ZERO-INTRUSION · INTER + JETBRAINS MONO · ZH / EN</div>

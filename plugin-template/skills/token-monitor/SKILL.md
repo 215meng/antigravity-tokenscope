@@ -5,7 +5,7 @@ description: Antigravity TokenScope — Antigravity 原生 Token 使用量、本
 
 # Antigravity TokenScope
 
-本插件（Antigravity TokenScope）直接运行在 Antigravity 内部，自动扫描本地 `~/.gemini/antigravity` 会话并与本机 Language Server 通信，提供零重复、零云端上传的高精度每日/每月 Token 消耗、模型分布及 LiteLLM 估算费用。
+本插件（Antigravity TokenScope）直接运行在 Antigravity 内部，自动扫描本地 `~/.gemini/antigravity` 会话、只读解析 `conversation_summaries.db` 与本机 Language Server 通信，提供零重复、零云端上传的高精度每日/每月 Token 消耗、项目工作区归因、主会话与子代理成本总账、5m Prompt Cache TTL 状态、全量会话检索与 LiteLLM 估算费用（支持脱敏导出）。
 
 ## 可用工具与推荐动作
 

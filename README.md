@@ -19,7 +19,7 @@
 
 ---
 
-![Antigravity TokenScope v1.4.0 Demo](docs/demo.gif)
+![Antigravity TokenScope v1.5.0 Demo](docs/demo.gif)
 
 ## Why Antigravity TokenScope?
 
@@ -99,15 +99,16 @@ Core (Config / UsageSummary) → Storage → Acquisition (Loopback Env / Process
 ```
 
 - **Zero Double-Counting Engine**: Prioritizes authoritative `raw.chatModel.usage`, orthogonally separates `responseOutputTokens` and `thinkingOutputTokens`, arbitrates cross-session `responseId` ownership across subagent forks, and fuses reverted/edited `PLANNER_RESPONSE` branches from `transcript.jsonl`.
-- **True Per-Day Attribution**: Resolves per-step timestamps from SQLite `steps` tables, `stepIndices`, and `created_at` so every call lands on its exact local calendar date and is priced by that day's real model mix.
+- **True Per-Day Attribution & Native SQLite Metadata**: Resolves per-step timestamps from SQLite `steps` tables and `created_at` so every call lands on its exact local calendar date, and reads `conversation_summaries.db` (read-only) to restore real session titles, map project workspaces (`WorkspaceBreakdown`), and roll up subagent costs to parent sessions.
+- **Full-History Queries & Compact Storage**: Exposes app-only MCP tools `app_list_sessions` (server-side search, filter, `Flat / Grouped` view, sort, pagination across all sessions) and `app_export_sessions` (full CSV/JSON + `redacted` export), while storing compact JSON snapshots capped at 24 entries per session (~52% smaller state files).
 - **Module Layout**:
   - `src/core/` — Host-agnostic configuration, minimal logger/disposable interfaces, and unified today/month/all-time aggregators
-  - `src/mcp/` — Antigravity MCP App stdio server (`SEP-1865` + `com.google.antigravity/ui`), loopback-verified `envLocator`, and self-contained bounded tool handlers
-  - `src/rpc/` — Windows/macOS/Linux process detection, HTTP/HTTPS localhost RPC client, native `node:sqlite` reader, and incremental JSONL exporter
-  - `src/parser/` & `src/monitor/` — Canonical token extraction, cross-session deduplication, token-verified file locks, and non-blocking polling service
+  - `src/mcp/` — Antigravity MCP App stdio server (`SEP-1865` + `com.google.antigravity/ui`), loopback-verified `envLocator`, and bounded/paginated tool handlers (`app_list_sessions`, `app_export_sessions`)
+  - `src/rpc/` — Windows/macOS/Linux process detection, HTTP/HTTPS localhost RPC client, native `node:sqlite` readers (`sqliteTrajectoryReader.ts`, `conversationSummariesReader.ts`), and incremental JSONL exporter
+  - `src/parser/` & `src/monitor/` — Canonical token extraction, cross-session deduplication, token-verified file locks, workspace/subagent rollup analytics, and non-blocking polling service
   - `src/pricing/` — LiteLLM pricing catalog matching and alias resolution (Gemini 4 family incl. Helium/Hydrogen, Gemini 3.8, Claude 5.5 / 4.6, GPT-OSS, etc.)
-  - `src/webview/` — Dual-mode Svelte 5 UI (`HostBridge` + `ThemeBridge`), pure-frontend CSV/JSON exporters, and `src/webview/styles/designTokens.mjs` single-source theme tokens shared across MCP App and VS Code hosts
-  - `plugin-template/` & `scripts/` — Clean open-source plugin manifest, embedded variable font generator (`generate-embedded-fonts.mjs`), single-file builder, cross-platform installer, and `health-check.mjs`
+  - `src/webview/` — Dual-mode Svelte 5 UI (`HostBridge` + `ThemeBridge` with `Auto / Light / Dark`), pure-frontend CSV/JSON/Redacted exporters, 5m Prompt Cache TTL indicator, `WorkspaceBreakdown`, and `src/webview/styles/designTokens.mjs` single-source theme tokens
+  - `plugin-template/` & `scripts/` — Clean open-source plugin manifest, embedded variable font generator (`generate-embedded-fonts.mjs`), single-file builder, cross-platform installer, and `health-check.mjs` (6 checks incl. storage & title coverage)
 
 ---
 

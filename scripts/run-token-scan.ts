@@ -56,7 +56,7 @@ async function main() {
     sessionRoot,
     debug: false,
     pollIntervalMs: 60000,
-    historyLimit: 120,
+    historyLimit: 24,
     maxFileBytes: 20 * 1024 * 1024,
     useRpcExport: true,
     exportStepsJsonl: false,

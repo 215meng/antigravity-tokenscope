@@ -19,7 +19,7 @@
 
 ---
 
-![Antigravity TokenScope v1.4.0 演示动图](demo.gif)
+![Antigravity TokenScope v1.5.0 演示动图](demo.gif)
 
 ## 为什么选择 Antigravity TokenScope？
 
@@ -96,15 +96,16 @@ Core (纯配置/周期汇总) → Storage → Acquisition (回环直连/进程�
 ```
 
 - **全链路精确去重引擎**：优先解析权威 `raw.chatModel.usage`，屏蔽顶层翻倍脏字段与 `retryInfos` 镜像；正交拆分 `responseOutputTokens` 与 `thinkingOutputTokens`；基于 `responseId` 执行跨会话所有权仲裁消除 Subagent 虚高；自动融合 `transcript.jsonl` 中的撤回/重发分支。
-- **真实逐日分模型计费**：提取 SQLite `steps` 时间戳与 `created_at`，将每次模型调用精准归入真实发生日期并按当日模型构成独立估算费用。
+- **真实逐日分模型计费与原生 SQLite 元数据**：提取 SQLite `steps` 时间戳与 `created_at` 精准按日分模型核算；只读查询 `conversation_summaries.db` 恢复真实会话标题、映射项目工作区（`WorkspaceBreakdown`），并自动将子代理成本归并到主会话总账。
+- **全量服务端检索与紧凑存储**：提供 MCP app-only 工具 `app_list_sessions`（突破 150 条 / 700 KiB 截断，支持全量搜索/筛选/分组/排序/分页）与 `app_export_sessions`（支持脱敏 CSV/JSON 导出）；`SnapshotStore` 采用紧凑 JSON 与 24 条快照保留上限，账本体积缩减约 52%。
 - **模块结构**：
   - `src/core/` — 无宿主依赖的纯配置、通用接口抽象与今日/本月/全量汇总器
-  - `src/mcp/` — Antigravity MCP App `stdio` 服务端（SEP-1865 + `com.google.antigravity/ui`）、回环安全校验直连器与体积受控的自包含工具处理器
-  - `src/rpc/` — 跨平台进程探测、HTTP/HTTPS 本地 RPC 客户端、`node:sqlite` 直读与增量导出
-  - `src/parser/` & `src/monitor/` — 规范化解析、跨会话去重、持有 token 校验文件锁与非阻塞轮询编排
+  - `src/mcp/` — Antigravity MCP App `stdio` 服务端（SEP-1865 + `com.google.antigravity/ui`）、回环安全校验直连器与全量分页/脱敏导出工具处理器
+  - `src/rpc/` — 跨平台进程探测、HTTP/HTTPS 本地 RPC 客户端、`node:sqlite` 直读（`sqliteTrajectoryReader.ts`、`conversationSummariesReader.ts`）与增量导出
+  - `src/parser/` & `src/monitor/` — 规范化解析、跨会话去重、持有 token 校验文件锁、工作区/子代理聚合与非阻塞轮询编排
   - `src/pricing/` — LiteLLM 价格表同步与模型别名解析（支持 Gemini 4 系列含 Helium/Hydrogen、Gemini 3.8、Claude 5.5 / 4.6、GPT-OSS 等）
-  - `src/webview/` — 双模 Svelte 5 前端（`HostBridge` + `ThemeBridge`）、纯前端 CSV/JSON 导出器与单源主题系统 `src/webview/styles/designTokens.mjs`
-  - `plugin-template/` & `scripts/` — 已脱敏的开源插件模板、离线可变字体生成脚本（`generate-embedded-fonts.mjs`）、单文件打包、跨平台一键安装与 `health-check.mjs`
+  - `src/webview/` — 双模 Svelte 5 前端（`HostBridge` + `ThemeBridge` 支持 `自动/浅色/深色`）、纯前端/脱敏导出器、5m Prompt Cache TTL 指示灯、`WorkspaceBreakdown` 与单源主题系统 `src/webview/styles/designTokens.mjs`
+  - `plugin-template/` & `scripts/` — 已脱敏的开源插件模板、离线可变字体生成脚本（`generate-embedded-fonts.mjs`）、单文件打包、跨平台一键安装与 `health-check.mjs`（6 项巡检含存储与标题覆盖率）
 
 ---
 
