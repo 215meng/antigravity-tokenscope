@@ -202,4 +202,49 @@ describe('mcp/toolHandlers', () => {
     const b3 = buildBoundedDashboardState(s3);
     expect(b3.analytics.activityHeatmap[0]?.date).toBe('2026-12-08');
   });
+
+  it('guards CSV formula injection, uses local date in export filename, and supports date/models/grouped-rollup in fallbackQuerySessions', async () => {
+    const state = createFakeState(3);
+    state.sessions[0].label = '=CMD|" /C calc"!A0';
+    state.sessions[0].workspaceName = '+evil-ws';
+    state.sessions[0].models = ['gemini-4-helium', 'claude-sonnet-5-5'];
+    state.sessions[0].activeDates = ['2026-12-28'];
+    state.sessions[0].rollupTokens = 900_000;
+    state.sessions[0].rollupCostUsd = 12.5;
+
+    state.sessions[1].models = ['gemini-4-neon'];
+    state.sessions[1].activeDates = ['2026-12-29'];
+    state.sessions[1].rollupTokens = 500;
+    state.sessions[1].rollupCostUsd = 0.01;
+
+    state.sessions[2].isSubagent = true;
+    state.sessions[2].activeDates = ['2026-12-29'];
+
+    const controller: McpMonitorController = {
+      getDashboardState: () => state,
+      exportNow: vi.fn(async () => 0),
+      resetCache: vi.fn(async () => 0)
+    };
+
+    const csvRes = await dispatchMcpToolCall(controller, 'app_export_sessions', { format: 'csv', redacted: false });
+    const csv = (csvRes.structuredContent as { payload: string; fileName: string });
+    expect(csv.payload).toContain(`"'=CMD|"" /C calc""!A0"`);
+    expect(csv.payload).toContain("'+evil-ws");
+
+    const byDate = await dispatchMcpToolCall(controller, 'app_list_sessions', { date: '2026-12-28' });
+    expect((byDate.structuredContent as { items: DashboardSession[] }).items.map((s) => s.sessionId)).toEqual(['session-0']);
+
+    const bySecondaryModel = await dispatchMcpToolCall(controller, 'app_list_sessions', { query: 'claude-sonnet-5-5' });
+    expect((bySecondaryModel.structuredContent as { items: DashboardSession[] }).items.map((s) => s.sessionId)).toEqual(['session-0']);
+
+    const groupedByCost = await dispatchMcpToolCall(controller, 'app_list_sessions', {
+      viewMode: 'grouped',
+      sortKey: 'cost',
+      sortDesc: true
+    });
+    expect((groupedByCost.structuredContent as { items: DashboardSession[] }).items.map((s) => s.sessionId)).toEqual([
+      'session-0',
+      'session-1'
+    ]);
+  });
 });

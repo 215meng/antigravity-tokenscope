@@ -50,8 +50,12 @@ export class SessionScanner {
     }
 
     const sessions: SessionScanCandidate[] = [];
+    const candidateIdList = Array.from(candidateIds);
+    const SCAN_CONCURRENCY = 16;
+    const workerCount = Math.max(1, Math.min(SCAN_CONCURRENCY, candidateIdList.length));
+    let cursor = 0;
 
-    for (const sessionId of candidateIds) {
+    const scanSingleCandidate = async (sessionId: string): Promise<SessionScanCandidate | null> => {
       const sessionDir = path.join(brainDir, sessionId);
       const fileStatMap = new Map<string, Stats>();
       const filePaths: string[] = [];
@@ -83,7 +87,7 @@ export class SessionScanner {
       }
 
       if (filePaths.length === 0) {
-        continue;
+        return null;
       }
 
       filePaths.sort();
@@ -109,11 +113,11 @@ export class SessionScanner {
       }
 
       if (signatureParts.length === 0) {
-        continue;
+        return null;
       }
 
       signatureParts.sort();
-      sessions.push({
+      return {
         sessionId,
         sessionDir,
         pbPath: pbStat ? pbPath : undefined,
@@ -121,8 +125,20 @@ export class SessionScanner {
         labelHint: sessionId,
         lastModifiedMs,
         signature: createHash('sha1').update(signatureParts.join('|')).digest('hex')
-      });
-    }
+      };
+    };
+
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < candidateIdList.length) {
+        const idx = cursor;
+        cursor += 1;
+        const candidate = await scanSingleCandidate(candidateIdList[idx]);
+        if (candidate) {
+          sessions.push(candidate);
+        }
+      }
+    });
+    await Promise.all(workers);
 
     sessions.sort((a, b) => b.lastModifiedMs - a.lastModifiedMs);
     return { sessions, complete: true };

@@ -2,7 +2,7 @@ import { mkdtemp } from 'fs/promises';
 import * as fs from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MonitorConfig } from '../core/config';
 import type { MonitorLogger } from '../core/types';
 import { AntigravitySessionParser } from '../parser/antigravitySessionParser';
@@ -14,6 +14,10 @@ import { SessionUsageCalculator } from './sessionUsageCalculator';
 
 describe('TokenMonitorService', () => {
   const services: TokenMonitorService[] = [];
+
+  beforeEach(() => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -489,6 +493,106 @@ describe('TokenMonitorService', () => {
     expect(grouped.items[0]?.sessionId).toBe(parentId);
     expect(state.diagnostics?.titleCoveragePct).toBe(100);
   });
+
+  it('computes snapshot deltas after cross-session deduplication, sanitizes corrupted legacy snapshots on load, short-circuits emit with 0 listeners, and filters querySessions by date', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    const sessionRoot = await mkdtemp(path.join(tmpdir(), 'antigravity-p0-postdedup-'));
+    const parentId = 'parent-s';
+    const childId = 'child-s';
+    await fs.mkdir(path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1', parentId), { recursive: true });
+    await fs.mkdir(path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1', childId), { recursive: true });
+
+    const ts1 = Date.parse('2026-12-28T10:00:00+08:00');
+    const ts2 = Date.parse('2026-12-29T10:00:00+08:00');
+    const parentShared = JSON.stringify({
+      recordType: 'usage',
+      sessionId: parentId,
+      timestamp: ts1,
+      raw: {
+        chatModel: {
+          responseModel: 'gemini-4-helium',
+          customMetadata: { cascade_id: parentId },
+          usage: { inputTokens: '500000', outputTokens: '50000', responseId: 'resp-shared-big' }
+        }
+      }
+    });
+    const childOwn = JSON.stringify({
+      recordType: 'usage',
+      sessionId: childId,
+      timestamp: ts2,
+      raw: {
+        chatModel: {
+          responseModel: 'gemini-4-helium',
+          customMetadata: { cascade_id: childId },
+          usage: { inputTokens: '1000', outputTokens: '200', responseId: 'resp-child-small' }
+        }
+      }
+    });
+    await fs.writeFile(path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1', parentId, 'usage.jsonl'), `${parentShared}\n`, 'utf8');
+    await fs.writeFile(path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1', childId, 'usage.jsonl'), `${parentShared}\n${childOwn}\n`, 'utf8');
+
+    const harness = await createStoreHarness();
+    // Seed legacy corrupted snapshots: zero-total with positive reasoning, spike > total, and consecutive zeros
+    const seededChild = buildPersistedSession(childId, 1000, 'active');
+    seededChild.latest = {
+      ...seededChild.latest,
+      inputTokens: 800,
+      outputTokens: 200,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 1000
+    };
+    seededChild.snapshots = [
+      { capturedAt: ts1, mode: 'reported', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 341, totalTokens: 0 },
+      { capturedAt: ts1 + 1000, mode: 'reported', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalTokens: 0 },
+      { capturedAt: ts1 + 2000, mode: 'reported', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalTokens: 0 },
+      { capturedAt: ts1 + 3000, mode: 'reported', inputTokens: 999999, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0, totalTokens: 999999 }
+    ];
+    await harness.store.save({
+      lastPollAt: ts1,
+      sessions: {
+        [parentId]: buildPersistedSession(parentId, 550000, 'active'),
+        [childId]: seededChild
+      }
+    });
+
+    const service = createService({
+      sessionRoot,
+      store: harness.store,
+      scannerResults: [{
+        sessions: [
+          { ...buildCandidate(sessionRoot), sessionId: parentId, signature: 'sig-p-new' },
+          { ...buildCandidate(sessionRoot), sessionId: childId, signature: 'sig-c-new' }
+        ],
+        complete: true
+      }],
+      // Parser returns UN-DEDUPED totals for child (551,200); post-dedup total must be 1,200 so net delta is 200 (not 550,200!)
+      parseResults: [
+        buildTotals(parentId, 550000),
+        buildTotals(childId, 551200)
+      ]
+    });
+    services.push(service);
+
+    const getStateSpy = vi.spyOn(service, 'getDashboardState');
+    await service.initialize();
+    // With 0 listeners registered, emit() must not trigger getDashboardState()
+    await new Promise((r) => setTimeout(r, 200));
+    expect(getStateSpy).not.toHaveBeenCalled();
+
+    const state = service.getDashboardState();
+    const childView = state.sessions.find((s) => s.sessionId === childId);
+    expect(childView?.latest.totalTokens).toBe(1200);
+    expect(childView?.latestDelta.totalTokens).toBe(200);
+    expect(childView?.snapshotCount).toBeLessThanOrEqual(2);
+
+    // Date filter queries sessions active on the selected day
+    const day1 = service.querySessions({ date: '2026-12-28' });
+    expect(day1.items.map((s) => s.sessionId)).toEqual([parentId]);
+    const day2 = service.querySessions({ date: '2026-12-29' });
+    expect(day2.items.map((s) => s.sessionId)).toEqual([childId]);
+  });
 });
 
 function createService(options: {
@@ -541,7 +645,7 @@ async function readStoreFile(filePathRoot: string, fileName: string): Promise<{ 
 function archiveFileNameFor(session: PersistedSessionState): string {
   const archivedAt = session.lifecycle.archivedAt ?? session.lifecycle.lastSeenAt;
   const date = new Date(archivedAt);
-  return `monitor-state.archive-${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}.json`;
+  return `monitor-state.archive-${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}.json`;
 }
 
 async function listArchiveFiles(storagePath: string): Promise<string[]> {

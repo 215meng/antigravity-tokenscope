@@ -15,13 +15,20 @@ export class SessionUsageCalculator {
     }
 
     const latest = previous.latest;
+    const inputTokens = diffOrReset(latest.inputTokens, next.inputTokens);
+    const outputTokens = diffOrReset(latest.outputTokens, next.outputTokens);
+    const cacheReadTokens = diffOrReset(latest.cacheReadTokens, next.cacheReadTokens);
+    const cacheWriteTokens = diffOrReset(latest.cacheWriteTokens, next.cacheWriteTokens);
+    const reasoningTokens = diffOrReset(latest.reasoningTokens, next.reasoningTokens);
+    const diffTotal = diffOrReset(latest.totalTokens, next.totalTokens);
+    const subTotal = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens + reasoningTokens;
     return createSnapshot(next, capturedAt, {
-      inputTokens: diffOrReset(latest.inputTokens, next.inputTokens),
-      outputTokens: diffOrReset(latest.outputTokens, next.outputTokens),
-      cacheReadTokens: diffOrReset(latest.cacheReadTokens, next.cacheReadTokens),
-      cacheWriteTokens: diffOrReset(latest.cacheWriteTokens, next.cacheWriteTokens),
-      reasoningTokens: diffOrReset(latest.reasoningTokens, next.reasoningTokens),
-      totalTokens: diffOrReset(latest.totalTokens, next.totalTokens)
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      reasoningTokens,
+      totalTokens: Math.max(diffTotal, subTotal)
     });
   }
 }

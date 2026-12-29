@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "token-monitor": {
+    "ts": {
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/bin/mcp-server.cjs",

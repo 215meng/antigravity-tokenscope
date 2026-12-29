@@ -107,6 +107,7 @@ async function run() {
     entryPoints: [path.join(rootDir, 'src', 'mcp', 'server.ts')],
     outfile: path.join(binDir, 'mcp-server.cjs'),
     bundle: true,
+    minify: true,
     platform: 'node',
     target: ['node22'],
     format: 'cjs',

@@ -41,13 +41,25 @@ export interface HealthCheckReport {
   };
   dedupIndex: {
     exists: boolean;
-    versionFile: 'v1' | 'v2' | null;
+    versionFile: 'v1' | 'v2' | 'v3' | null;
+    hasLegacyV2: boolean;
     hasLegacyV1: boolean;
     sizeBytes: number;
     indexedSessions: number;
     schemaVersion: number | null;
     corrupt: boolean;
     sizeMiB: number;
+  };
+  storage: {
+    stateSizeMiB: number;
+    totalSnapshots: number;
+    summariesDbExists: boolean;
+    summariesDbAvailable: boolean;
+    summariesIndexedCount: number;
+    activeUuidLabelCount: number;
+    activeReadablePct: number;
+    runtimeUuidLabelCount: number;
+    runtimeReadablePct: number;
   };
 }
 

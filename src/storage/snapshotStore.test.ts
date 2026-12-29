@@ -209,12 +209,50 @@ describe('SnapshotStore', () => {
     expect(raw.includes('\n  ')).toBe(false);
 
     const loaded = await store.load();
-    expect(loaded.sessions.busy?.snapshots.length).toBe(24);
-    expect(loaded.sessions.busy?.snapshots[23]?.totalTokens).toBe(60);
+    expect(loaded.sessions.busy?.snapshots.length).toBe(12);
+    expect(loaded.sessions.busy?.snapshots[11]?.totalTokens).toBe(60);
 
     const stats = await store.getDiskStats();
     expect(stats.stateFileBytes).toBe(Buffer.byteLength(raw, 'utf8'));
     expect(stats.archiveFileCount).toBe(0);
+  });
+
+  it('shards archived sessions by local calendar month across New Year boundary and removes old shard duplicates on month migration', async () => {
+    const storagePath = await mkdtemp(path.join(tmpdir(), 'antigravity-snapshot-newyear-'));
+    const store = new SnapshotStore(storagePath);
+
+    // Local 2027-01-01 00:30:00 (which is 2026-12-31 in UTC for UTC+8)
+    const localNewYearMs = new Date(2027, 0, 1, 0, 30, 0).getTime();
+    const localDecMs = new Date(2026, 11, 20, 12, 0, 0).getTime();
+
+    await store.save({
+      lastPollAt: localNewYearMs,
+      sessions: {
+        stayDec: buildPersistedSession('stayDec', 100, 'archived', localDecMs),
+        migrated: buildPersistedSession('migrated', 200, 'archived', localDecMs),
+        newYearOnly: buildPersistedSession('newYearOnly', 300, 'archived', localNewYearMs)
+      }
+    });
+
+    const dec1 = await readJson(path.join(storagePath, 'monitor-state.archive-2026-12.json'));
+    const jan1 = await readJson(path.join(storagePath, 'monitor-state.archive-2027-01.json'));
+    expect(Object.keys(dec1.sessions).sort()).toEqual(['migrated', 'stayDec']);
+    expect(Object.keys(jan1.sessions)).toEqual(['newYearOnly']);
+
+    // Migrate `migrated` session to 2027-01 (e.g. reactivated & re-archived in January)
+    await store.save({
+      lastPollAt: localNewYearMs + 60_000,
+      sessions: {
+        stayDec: buildPersistedSession('stayDec', 100, 'archived', localDecMs),
+        migrated: buildPersistedSession('migrated', 250, 'archived', localNewYearMs + 10_000),
+        newYearOnly: buildPersistedSession('newYearOnly', 300, 'archived', localNewYearMs)
+      }
+    });
+
+    const dec2 = await readJson(path.join(storagePath, 'monitor-state.archive-2026-12.json'));
+    const jan2 = await readJson(path.join(storagePath, 'monitor-state.archive-2027-01.json'));
+    expect(Object.keys(dec2.sessions)).toEqual(['stayDec']);
+    expect(Object.keys(jan2.sessions).sort()).toEqual(['migrated', 'newYearOnly']);
   });
 });
 

@@ -7,11 +7,16 @@ import type {
   TokenMode
 } from '../types';
 
-export const DEDUP_INDEX_SCHEMA_VERSION = 2;
+export const DEDUP_INDEX_SCHEMA_VERSION = 3;
 
 export type DedupRequestClaim = {
   requestId: string;
   isNative: boolean;
+};
+
+export type CompactDedupClaims = {
+  nativeIds: string[];
+  nonNativeIds: string[];
 };
 
 export type DedupedSessionSnapshot = {
@@ -32,7 +37,8 @@ export type DedupSessionIndexEntry = {
   signature: string;
   lastModifiedMs: number;
   hasUsageFile: boolean;
-  requestClaims: DedupRequestClaim[];
+  nativeIds: string[];
+  nonNativeIds: string[];
   /** `null` means checked with no artifact changes required (passthrough); object means deduplicated snapshot. */
   snapshot: DedupedSessionSnapshot | null;
 };
@@ -55,8 +61,16 @@ export type SessionArtifactSignature = {
   hasUsageFile: boolean;
 };
 
+type InMemoryDedupCache = {
+  filePath: string;
+  statKey: string;
+  index: DedupIndexFile;
+};
+
+let cachedDedupIndex: InMemoryDedupCache | null = null;
+
 export function getDedupIndexPath(sessionRoot: string): string {
-  return path.join(sessionRoot, '.token-monitor', 'dedup-index.v2.json');
+  return path.join(sessionRoot, '.token-monitor', 'dedup-index.v3.json');
 }
 
 export async function loadDedupIndex(
@@ -65,6 +79,22 @@ export async function loadDedupIndex(
 ): Promise<DedupIndexFile | null> {
   const filePath = getDedupIndexPath(sessionRoot);
   try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) {
+      return null;
+    }
+    const statKey = `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+    if (cachedDedupIndex && cachedDedupIndex.filePath === filePath && cachedDedupIndex.statKey === statKey) {
+      const hit = cachedDedupIndex.index;
+      if (
+        (expectedMeta?.analysisSignatureVersion === undefined || hit.analysisSignatureVersion === expectedMeta.analysisSignatureVersion)
+        && (expectedMeta?.timeZone === undefined || hit.timeZone === expectedMeta.timeZone)
+      ) {
+        return hit;
+      }
+      return null;
+    }
+
     const raw = await fs.readFile(filePath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<DedupIndexFile> | null;
     if (
@@ -80,27 +110,30 @@ export async function loadDedupIndex(
       return null;
     }
 
-    if (
-      expectedMeta?.analysisSignatureVersion !== undefined
-      && parsed.analysisSignatureVersion !== expectedMeta.analysisSignatureVersion
-    ) {
-      return null;
-    }
-
-    if (
-      expectedMeta?.timeZone !== undefined
-      && parsed.timeZone !== expectedMeta.timeZone
-    ) {
-      return null;
-    }
-
-    return {
+    const loaded: DedupIndexFile = {
       schemaVersion: DEDUP_INDEX_SCHEMA_VERSION,
       analysisSignatureVersion: parsed.analysisSignatureVersion,
       timeZone: parsed.timeZone,
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
       sessions: parsed.sessions
     };
+    cachedDedupIndex = { filePath, statKey, index: loaded };
+
+    if (
+      expectedMeta?.analysisSignatureVersion !== undefined
+      && loaded.analysisSignatureVersion !== expectedMeta.analysisSignatureVersion
+    ) {
+      return null;
+    }
+
+    if (
+      expectedMeta?.timeZone !== undefined
+      && loaded.timeZone !== expectedMeta.timeZone
+    ) {
+      return null;
+    }
+
+    return loaded;
   } catch {
     return null;
   }
@@ -124,6 +157,25 @@ export async function saveDedupIndex(sessionRoot: string, index: DedupIndexFile)
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
       try {
         await fs.rename(tmpPath, filePath);
+        try {
+          const stat = await fs.stat(filePath);
+          if (stat.isFile()) {
+            cachedDedupIndex = {
+              filePath,
+              statKey: `${stat.size}:${Math.trunc(stat.mtimeMs)}`,
+              index
+            };
+          }
+        } catch {
+          cachedDedupIndex = null;
+        }
+        // Clean up superseded legacy v2 / v1 index files
+        const v2Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v2.json');
+        const v1Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v1.json');
+        await Promise.all([
+          fs.rm(v2Path, { force: true }).catch(() => {}),
+          fs.rm(v1Path, { force: true }).catch(() => {})
+        ]);
         return;
       } catch (error) {
         if (attempt < retryDelaysMs.length && isRetryableRenameError(error)) {
@@ -140,9 +192,14 @@ export async function saveDedupIndex(sessionRoot: string, index: DedupIndexFile)
 }
 
 export async function clearDedupIndex(sessionRoot: string): Promise<void> {
-  const v2Path = getDedupIndexPath(sessionRoot);
+  const v3Path = getDedupIndexPath(sessionRoot);
+  const v2Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v2.json');
   const v1Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v1.json');
+  if (cachedDedupIndex?.filePath === v3Path) {
+    cachedDedupIndex = null;
+  }
   await Promise.all([
+    fs.rm(v3Path, { force: true }).catch(() => {}),
     fs.rm(v2Path, { force: true }).catch(() => {}),
     fs.rm(v1Path, { force: true }).catch(() => {})
   ]);
@@ -178,7 +235,6 @@ export async function computeSessionArtifactSignature(
   sessionRoot: string,
   sessionId: string,
   persistedLastModifiedMs: number,
-  persistedSignature = '',
   modelTotalsDigest = ''
 ): Promise<SessionArtifactSignature> {
   const usagePath = path.join(sessionRoot, '.token-monitor', 'rpc-cache', 'v1', sessionId, 'usage.jsonl');
@@ -198,14 +254,15 @@ export async function computeSessionArtifactSignature(
   const normalizedMtime = Number.isFinite(persistedLastModifiedMs) ? persistedLastModifiedMs : 0;
   return {
     hasUsageFile: usageStat.exists,
-    signature: `${normalizedMtime}|p=${persistedSignature}|m=${modelTotalsDigest}|u=${usageStat.sig}|t=${transcriptStat.sig}|s=${stepsStat.sig}|d=${dbStat.sig}|w=${walStat.sig}`
+    signature: `${normalizedMtime}|m=${modelTotalsDigest}|u=${usageStat.sig}|t=${transcriptStat.sig}|s=${stepsStat.sig}|d=${dbStat.sig}|w=${walStat.sig}`
   };
 }
 
 export async function collectSessionSignatures(
   sessionRoot: string,
   sessions: Record<string, PersistedSessionState>,
-  concurrency = 32
+  concurrency = 32,
+  existingIndex?: DedupIndexFile | null
 ): Promise<Map<string, SessionArtifactSignature>> {
   const entries = Object.entries(sessions);
   const result = new Map<string, SessionArtifactSignature>();
@@ -213,20 +270,47 @@ export async function collectSessionSignatures(
     return result;
   }
 
-  const workerCount = Math.max(1, Math.min(concurrency, entries.length));
+  const toStat: Array<[string, PersistedSessionState, string]> = [];
+  for (const [sessionId, persisted] of entries) {
+    const modelDigest = buildModelTotalsDigest(persisted.latest.modelTotals);
+    const normalizedMtime = Number.isFinite(persisted.latest.lastModifiedMs) ? (persisted.latest.lastModifiedMs || 0) : 0;
+    const cached = existingIndex?.sessions[sessionId];
+    // Skip redundant 5x fs.stat calls for stable archived sessions whose metadata has not changed
+    if (
+      persisted.lifecycle?.status === 'archived'
+      && cached
+      && cached.snapshot !== undefined
+      && Array.isArray(cached.nativeIds)
+      && Array.isArray(cached.nonNativeIds)
+      && cached.lastModifiedMs === normalizedMtime
+      && cached.signature.startsWith(`${normalizedMtime}|m=${modelDigest}|`)
+    ) {
+      result.set(sessionId, {
+        signature: cached.signature,
+        hasUsageFile: cached.hasUsageFile
+      });
+      continue;
+    }
+    toStat.push([sessionId, persisted, modelDigest]);
+  }
+
+  if (toStat.length === 0) {
+    return result;
+  }
+
+  const workerCount = Math.max(1, Math.min(concurrency, toStat.length));
   let cursor = 0;
 
   const workers = Array.from({ length: workerCount }, async () => {
-    while (cursor < entries.length) {
+    while (cursor < toStat.length) {
       const idx = cursor;
       cursor += 1;
-      const [sessionId, persisted] = entries[idx];
+      const [sessionId, persisted, modelDigest] = toStat[idx];
       const sig = await computeSessionArtifactSignature(
         sessionRoot,
         sessionId,
         persisted.latest.lastModifiedMs || 0,
-        persisted.signature ?? '',
-        buildModelTotalsDigest(persisted.latest.modelTotals)
+        modelDigest
       );
       result.set(sessionId, sig);
     }

@@ -1,21 +1,137 @@
 <script lang="ts">
-  import type { DashboardState } from '../../../types';
+  import { onDestroy, onMount } from 'svelte';
+  import type { ActivityHeatmapBin, DashboardState, ModelUsageBreakdown } from '../../../types';
   import { createEmptyPeriodUsage, type PeriodUsageSummary } from '../../../core/usageSummary';
-  import { formatCompact, formatUsd } from '../../lib/formatters';
+  import { formatCompact, formatCurrency } from '../../lib/formatters';
   import { computeCacheTtlFreshness } from '../../lib/deriveDashboardInsights';
   import { i18n } from '../../lib/i18n';
+  import { preferences, type UserPreferences } from '../../lib/preferencesStore';
 
   export let summary: DashboardState['summary'];
   export let pricing: DashboardState['pricing'];
   export let monthlyUsage: PeriodUsageSummary = createEmptyPeriodUsage();
   export let todayUsage: PeriodUsageSummary = createEmptyPeriodUsage();
+  export let heatmap: ActivityHeatmapBin[] = [];
+  export let models: ModelUsageBreakdown[] = [];
   export let lastActivityAt: number | undefined = undefined;
-  $: ttl = computeCacheTtlFreshness(lastActivityAt);
+
+  let nowMs = Date.now();
+  let ttlTimer: ReturnType<typeof setInterval> | null = null;
+
+  function syncClock() {
+    if (typeof document !== 'undefined' && document.hidden) {
+      return;
+    }
+    nowMs = Date.now();
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && !document.hidden) {
+      nowMs = Date.now();
+    }
+  }
+
+  onMount(() => {
+    ttlTimer = setInterval(syncClock, 15_000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+  });
+
+  onDestroy(() => {
+    if (ttlTimer !== null) {
+      clearInterval(ttlTimer);
+      ttlTimer = null;
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+  });
+
+  function formatCostOrZero(usd: number, prefs: UserPreferences): string {
+    if (usd > 0) {
+      return formatCurrency(usd, prefs);
+    }
+    return prefs.currency === 'CNY' ? '¥0.00' : '$0.00';
+  }
+
+  function getPreviousDateKey(dateKey: string): string | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      return null;
+    }
+    const [y, m, d] = dateKey.split('-').map(Number);
+    const prev = new Date(y, m - 1, d - 1);
+    if (Number.isNaN(prev.getTime())) {
+      return null;
+    }
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}-${String(prev.getDate()).padStart(2, '0')}`;
+  }
+
+  function getBudgetLevel(pct: number): 'ok' | 'warn' | 'over' {
+    if (pct >= 100) return 'over';
+    if (pct >= 75) return 'warn';
+    return 'ok';
+  }
+
+  $: ttl = computeCacheTtlFreshness(lastActivityAt, nowMs);
   $: ttlText = ttl.state === 'warm'
     ? $i18n.ttlWarmLabel
     : ttl.state === 'cooling'
       ? $i18n.ttlCoolingLabel
       : $i18n.ttlColdLabel;
+
+  // 今日 vs 昨日环比（按 todayUsage.label 精确查找昨日日期）
+  $: yesterdayTokens = (() => {
+    if (!heatmap || heatmap.length === 0) return 0;
+    const prevKey = getPreviousDateKey(todayUsage.label || '');
+    if (prevKey) {
+      const prevBin = heatmap.find((b) => b.date === prevKey);
+      return prevBin?.totalTokens ?? 0;
+    }
+    return 0;
+  })();
+  $: todayDeltaPct = yesterdayTokens > 0
+    ? ((todayUsage.totalTokens - yesterdayTokens) / yesterdayTokens) * 100
+    : null;
+
+  // 缓存省钱总计
+  $: totalCacheSavingsUsd = models.reduce(
+    (sum, m) => sum + (typeof m.estimatedCacheSavingsUsd === 'number' && m.estimatedCacheSavingsUsd > 0 ? m.estimatedCacheSavingsUsd : 0),
+    0
+  );
+
+  // 日预算进度
+  $: dailyBudgetUsd = $preferences.dailyBudgetUsd;
+  $: dailyBudgetPct = dailyBudgetUsd && dailyBudgetUsd > 0
+    ? (todayUsage.costUsd / dailyBudgetUsd) * 100
+    : null;
+  $: dailyBudgetLevel = dailyBudgetPct !== null ? getBudgetLevel(dailyBudgetPct) : 'ok';
+
+  // 月预算进度与预估超支
+  $: monthlyBudgetUsd = $preferences.monthlyBudgetUsd;
+  $: monthlyBudgetPct = monthlyBudgetUsd && monthlyBudgetUsd > 0
+    ? (monthlyUsage.costUsd / monthlyBudgetUsd) * 100
+    : null;
+  $: monthlyBudgetLevel = monthlyBudgetPct !== null ? getBudgetLevel(monthlyBudgetPct) : 'ok';
+  $: projectedMonthCostUsd = (() => {
+    if (monthlyUsage.costUsd <= 0 || monthlyUsage.activeDays < 2) return null;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayUsage.label || '');
+    const refDate = match
+      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+      : new Date();
+    const dayOfMonth = Math.max(1, refDate.getDate());
+    const daysInMonth = new Date(refDate.getFullYear(), refDate.getMonth() + 1, 0).getDate();
+    if (dayOfMonth >= daysInMonth) return null;
+    return (monthlyUsage.costUsd / dayOfMonth) * daysInMonth;
+  })();
+  $: isMonthlyProjectedOver = Boolean(
+    monthlyBudgetUsd &&
+    monthlyBudgetUsd > 0 &&
+    monthlyBudgetPct !== null &&
+    monthlyBudgetPct < 100 &&
+    projectedMonthCostUsd !== null &&
+    projectedMonthCostUsd > monthlyBudgetUsd
+  );
 </script>
 
 <section class="kpi-section">
@@ -23,7 +139,14 @@
     <div class="kpi-card focal-today tech-corners">
       <div class="kpi-top-row">
         <span class="kpi-pill pill-today">{$i18n.todayFocus}</span>
-        <span class="kpi-cost">{todayUsage.costUsd > 0 ? formatUsd(todayUsage.costUsd) : '$0.00'}</span>
+        <div class="kpi-top-right">
+          {#if todayDeltaPct !== null}
+            <span class="delta-chip" class:up={todayDeltaPct > 0} class:down={todayDeltaPct < 0}>
+              {todayDeltaPct >= 0 ? '↑' : '↓'}{Math.abs(todayDeltaPct).toFixed(0)}%
+            </span>
+          {/if}
+          <span class="kpi-cost">{formatCostOrZero(todayUsage.costUsd, $preferences)}</span>
+        </div>
       </div>
       <div class="kpi-value highlight-today">{formatCompact(todayUsage.totalTokens)}</div>
       <div class="kpi-subline">
@@ -31,12 +154,25 @@
         <span>·</span>
         <span>{$i18n.inputShort} {formatCompact(todayUsage.inputTokens)}</span>
       </div>
+      {#if dailyBudgetPct !== null && dailyBudgetUsd}
+        <div class="budget-block" title={`${formatCostOrZero(todayUsage.costUsd, $preferences)} / ${formatCurrency(dailyBudgetUsd, $preferences)}`}>
+          <div class="budget-row">
+            <span class="budget-text budget-{dailyBudgetLevel}">
+              {dailyBudgetPct >= 100 ? $i18n.budgetExceededLabel : $i18n.budgetUsedLabel(dailyBudgetPct)}
+            </span>
+            <span class="budget-limit">{formatCurrency(dailyBudgetUsd, $preferences)}</span>
+          </div>
+          <div class="budget-track">
+            <div class="budget-fill budget-{dailyBudgetLevel}" style="width: {Math.min(100, Math.max(0, dailyBudgetPct))}%"></div>
+          </div>
+        </div>
+      {/if}
     </div>
 
     <div class="kpi-card focal-month tech-corners">
       <div class="kpi-top-row">
         <span class="kpi-pill pill-month">{$i18n.monthlyCumulative} {monthlyUsage.label || ''}</span>
-        <span class="kpi-cost">{monthlyUsage.costUsd > 0 ? formatUsd(monthlyUsage.costUsd) : '$0.00'}</span>
+        <span class="kpi-cost">{formatCostOrZero(monthlyUsage.costUsd, $preferences)}</span>
       </div>
       <div class="kpi-value highlight-month">{formatCompact(monthlyUsage.totalTokens)}</div>
       <div class="kpi-subline">
@@ -46,6 +182,25 @@
           <span>{$i18n.dailyAvgPrefix} {formatCompact(monthlyUsage.dailyAvgTokens)}</span>
         {/if}
       </div>
+      {#if monthlyBudgetPct !== null && monthlyBudgetUsd}
+        <div class="budget-block" title={`${formatCostOrZero(monthlyUsage.costUsd, $preferences)} / ${formatCurrency(monthlyBudgetUsd, $preferences)}`}>
+          <div class="budget-row">
+            <span class="budget-text budget-{monthlyBudgetLevel}">
+              {#if monthlyBudgetPct >= 100}
+                {$i18n.budgetExceededLabel}
+              {:else if isMonthlyProjectedOver}
+                {$i18n.budgetProjectedOverLabel}
+              {:else}
+                {$i18n.budgetUsedLabel(monthlyBudgetPct)}
+              {/if}
+            </span>
+            <span class="budget-limit">{formatCurrency(monthlyBudgetUsd, $preferences)}</span>
+          </div>
+          <div class="budget-track">
+            <div class="budget-fill budget-{monthlyBudgetLevel}" style="width: {Math.min(100, Math.max(0, monthlyBudgetPct))}%"></div>
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 
@@ -55,7 +210,7 @@
       <div class="kpi-label">{$i18n.totalTokens}</div>
     </div>
     <div class="kpi-card compact">
-      <div class="kpi-value">{pricing.pricedModelCount > 0 ? formatUsd(pricing.totalCostUsd) : '—'}</div>
+      <div class="kpi-value">{pricing.pricedModelCount > 0 ? formatCurrency(pricing.totalCostUsd, $preferences) : '—'}</div>
       <div class="kpi-label">{$i18n.estCostShort}</div>
     </div>
   </div>
@@ -70,6 +225,13 @@
       <div class="kpi-label">{$i18n.messagesShort}</div>
     </div>
   </div>
+
+  {#if totalCacheSavingsUsd > 0}
+    <div class="savings-bar">
+      <span class="savings-label">{$i18n.cacheSavingsLabel}</span>
+      <span class="savings-value">{formatCurrency(totalCacheSavingsUsd, $preferences)}</span>
+    </div>
+  {/if}
 
   <div class="kpi-meta">
     {$i18n.sessionMetaSummary(summary.sessionCount, summary.archivedSessionCount, summary.estimatedSessionCount)}
@@ -162,6 +324,12 @@
     gap: 4px;
     margin-bottom: 1px;
   }
+  .kpi-top-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
   .kpi-pill {
     font-size: 10px;
     font-weight: 600;
@@ -171,6 +339,28 @@
   }
   .pill-today { color: var(--accent-text); }
   .pill-month { color: var(--muted); }
+  .delta-chip {
+    font-size: 9px;
+    font-family: var(--code-font);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 0 4px;
+    border-radius: 999px;
+    border: 1px solid var(--surface-line);
+    background: var(--surface-subtle);
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .delta-chip.up {
+    color: var(--warm);
+    border-color: color-mix(in srgb, var(--warm) 30%, transparent);
+    background: color-mix(in srgb, var(--warm) 10%, transparent);
+  }
+  .delta-chip.down {
+    color: var(--emerald-text);
+    border-color: color-mix(in srgb, var(--accent-emerald) 30%, transparent);
+    background: color-mix(in srgb, var(--accent-emerald) 10%, transparent);
+  }
   .kpi-cost {
     font-size: 10px;
     color: var(--muted);
@@ -188,6 +378,63 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .budget-block {
+    margin-top: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .budget-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 9.5px;
+    font-family: var(--code-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .budget-text.budget-ok { color: var(--accent-text); }
+  .budget-text.budget-warn { color: var(--warm); }
+  .budget-text.budget-over { color: var(--danger); font-weight: 600; }
+  .budget-limit {
+    color: var(--muted);
+    opacity: 0.85;
+  }
+  .budget-track {
+    height: 2.5px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    overflow: hidden;
+  }
+  .budget-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.35s var(--ease-spring);
+  }
+  .budget-fill.budget-ok { background: var(--accent); }
+  .budget-fill.budget-warn { background: var(--warm); }
+  .budget-fill.budget-over { background: var(--danger); }
+
+  .savings-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--accent-emerald) 9%, var(--surface-glass));
+    border: 1px solid color-mix(in srgb, var(--accent-emerald) 26%, var(--line));
+    font-size: 10.5px;
+  }
+  .savings-label {
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .savings-value {
+    font-family: var(--code-font);
+    font-weight: 600;
+    color: var(--emerald-text);
+    font-variant-numeric: tabular-nums;
   }
   .kpi-meta {
     font-size: 10px;

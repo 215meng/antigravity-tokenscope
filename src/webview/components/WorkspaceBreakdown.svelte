@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { WorkspaceUsageBreakdown } from '../../types';
-  import { formatCompact, formatUsd } from '../lib/formatters';
+  import { formatCompact, formatCurrency } from '../lib/formatters';
   import { i18n } from '../lib/i18n';
+  import { preferences } from '../lib/preferencesStore';
 
   export let workspaces: WorkspaceUsageBreakdown[] = [];
   export let onSelectWorkspace: ((workspaceUri: string) => void) | undefined = undefined;
@@ -48,9 +49,9 @@
                 </span>
               </div>
               <div class="ws-metrics">
-                <span class="ws-hit">{ws.cacheHitRate.toFixed(0)}%</span>
+                <span class="ws-hit" title={$i18n.cacheHitFormulaHint}>{ws.cacheHitRate.toFixed(0)}%</span>
                 <span class="ws-tok">{formatCompact(ws.totalTokens)}</span>
-                <span class="ws-cost">{ws.costUsd > 0 ? formatUsd(ws.costUsd) : '—'}</span>
+                <span class="ws-cost">{ws.costUsd > 0 ? formatCurrency(ws.costUsd, $preferences) : '—'}</span>
               </div>
             </div>
             <div class="ws-bar-track">
@@ -61,7 +62,7 @@
       </div>
       {#if hasMore}
         <button class="expand-btn" type="button" on:click={() => expanded = !expanded}>
-          {expanded ? $i18n.collapseModels : $i18n.showAllModels(workspaces.length)}
+          {expanded ? $i18n.collapseWorkspaces : $i18n.showAllWorkspaces(workspaces.length)}
         </button>
       {/if}
     {:else}
@@ -195,7 +196,7 @@
     font-size: 11px;
   }
   .ws-hit {
-    color: var(--accent-emerald);
+    color: var(--emerald-text);
     font-size: 10.5px;
   }
   .ws-tok {

@@ -136,11 +136,13 @@ export async function startMcpServer(): Promise<void> {
     logger
   );
 
-  // Connect stdio transport first so initialize / tools/list respond immediately;
-  // load persisted snapshots asynchronously and defer warm-start background export by 3s.
+  // Connect stdio transport first so initialize / tools/list / resources/list respond immediately;
+  // defer persisted snapshot hydration by 500ms (still immediate on first CallTool) and warm-start background export by 3s.
+  const INITIAL_HYDRATION_DELAY_MS = 500;
   const WARM_START_SYNC_DELAY_MS = 3000;
   let backgroundSyncInFlight = false;
   let backgroundSyncTimer: NodeJS.Timeout | null = null;
+  let initTimer: NodeJS.Timeout | null = null;
   let initPromise: Promise<void> | null = null;
 
   const triggerBackgroundSync = (coldStart: boolean): void => {
@@ -162,6 +164,10 @@ export async function startMcpServer(): Promise<void> {
   };
 
   const ensureInitialized = (): Promise<void> => {
+    if (initTimer) {
+      clearTimeout(initTimer);
+      initTimer = null;
+    }
     if (!initPromise) {
       initPromise = service
         .initialize({ skipInitialSync: true })
@@ -187,7 +193,7 @@ export async function startMcpServer(): Promise<void> {
   const server = new Server(
     {
       name: 'antigravity-token-monitor',
-      version: '1.5.0'
+      version: '1.6.0'
     },
     {
       capabilities: {
@@ -365,6 +371,7 @@ export async function startMcpServer(): Promise<void> {
             filter: { type: 'string', enum: ['all', 'active', 'archived', 'reported', 'estimated'] },
             workspace: { type: 'string' },
             model: { type: 'string' },
+            date: { type: 'string' },
             hideSubagents: { type: 'boolean' },
             viewMode: { type: 'string', enum: ['flat', 'grouped'] },
             sortKey: { type: 'string', enum: ['recent', 'total', 'cost', 'messages', 'delta', 'cacheHit'] },
@@ -459,6 +466,10 @@ export async function startMcpServer(): Promise<void> {
   });
 
   const shutdown = async () => {
+    if (initTimer) {
+      clearTimeout(initTimer);
+      initTimer = null;
+    }
     if (backgroundSyncTimer) {
       clearTimeout(backgroundSyncTimer);
       backgroundSyncTimer = null;
@@ -475,10 +486,11 @@ export async function startMcpServer(): Promise<void> {
   await server.connect(transport);
   process.stderr.write(`[TokenMonitorMCP] Server started (dataDir=${dataDir})\n`);
 
-  // Kick off snapshot hydration asynchronously after stdio handshake is live.
-  setImmediate(() => {
+  // Defer snapshot hydration slightly so stdio initialize / tools/list / resources/list run with zero contention.
+  initTimer = setTimeout(() => {
+    initTimer = null;
     void ensureInitialized();
-  });
+  }, INITIAL_HYDRATION_DELAY_MS);
 }
 
 if (require.main === module) {

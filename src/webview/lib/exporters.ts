@@ -2,7 +2,10 @@ import type { DashboardState } from '../../types';
 import { exportHostSessions } from './hostBridge';
 
 function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
+  let str = String(value ?? '');
+  if (typeof value === 'string' && /^[=+@-]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -42,6 +45,9 @@ export function buildSessionsCsv(state: DashboardState): string {
   const header = [
     'sessionId',
     'label',
+    'workspace',
+    'isSubagent',
+    'primaryModel',
     'status',
     'mode',
     'source',
@@ -52,11 +58,16 @@ export function buildSessionsCsv(state: DashboardState): string {
     'cacheWriteTokens',
     'reasoningTokens',
     'totalTokens',
+    'cacheHitRatePct',
+    'costUsd',
     'lastModifiedIso'
   ];
   const rows = state.sessions.map((s) => [
     s.sessionId,
     s.label,
+    s.workspaceName ?? '',
+    s.isSubagent ? 'true' : 'false',
+    s.primaryModel ?? '',
     s.status,
     s.mode,
     s.source,
@@ -67,6 +78,8 @@ export function buildSessionsCsv(state: DashboardState): string {
     s.latest.cacheWriteTokens,
     s.latest.reasoningTokens,
     s.latest.totalTokens,
+    s.cacheHitRate ?? 0,
+    (s.costUsd ?? 0).toFixed(6),
     s.lastModifiedMs > 0 ? new Date(s.lastModifiedMs).toISOString() : ''
   ].map(escapeCsvCell).join(','));
 
@@ -131,6 +144,30 @@ export function triggerFileDownload(fileName: string, content: string, mimeType:
   }
 }
 
+export type ExportOutcome = 'downloaded' | 'copied' | 'failed';
+
+async function copyTextFallback(content: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(content);
+      return true;
+    }
+  } catch {
+    // Ignore clipboard rejection
+  }
+  return false;
+}
+
+export async function triggerDownloadOrCopy(fileName: string, content: string, mimeType: string): Promise<ExportOutcome> {
+  if (triggerFileDownload(fileName, content, mimeType)) {
+    return 'downloaded';
+  }
+  if (await copyTextFallback(content)) {
+    return 'copied';
+  }
+  return 'failed';
+}
+
 export function exportDashboardCsv(state: DashboardState): boolean {
   const dateStamp = new Date().toISOString().slice(0, 10);
   return triggerFileDownload(
@@ -140,13 +177,29 @@ export function exportDashboardCsv(state: DashboardState): boolean {
   );
 }
 
+export async function exportDashboardCsvWithFallback(state: DashboardState): Promise<ExportOutcome> {
+  const now = new Date();
+  const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return triggerDownloadOrCopy(
+    `tokenscope-daily-${dateStamp}.csv`,
+    buildDailyCsv(state),
+    'text/csv;charset=utf-8'
+  );
+}
+
 export async function exportDashboardSessionsCsv(state: DashboardState): Promise<boolean> {
+  const outcome = await exportDashboardSessionsCsvWithFallback(state);
+  return outcome !== 'failed';
+}
+
+export async function exportDashboardSessionsCsvWithFallback(state: DashboardState): Promise<ExportOutcome> {
   const remote = await exportHostSessions({ format: 'csv', redacted: false });
   if (remote) {
-    return triggerFileDownload(remote.fileName, remote.payload, remote.mimeType);
+    return triggerDownloadOrCopy(remote.fileName, remote.payload, remote.mimeType);
   }
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  return triggerFileDownload(
+  const now = new Date();
+  const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return triggerDownloadOrCopy(
     `tokenscope-sessions-${dateStamp}.csv`,
     buildSessionsCsv(state),
     'text/csv;charset=utf-8'
@@ -154,12 +207,18 @@ export async function exportDashboardSessionsCsv(state: DashboardState): Promise
 }
 
 export async function exportDashboardJson(state: DashboardState): Promise<boolean> {
+  const outcome = await exportDashboardJsonWithFallback(state);
+  return outcome !== 'failed';
+}
+
+export async function exportDashboardJsonWithFallback(state: DashboardState): Promise<ExportOutcome> {
   const remote = await exportHostSessions({ format: 'json', redacted: false });
   if (remote) {
-    return triggerFileDownload(remote.fileName, remote.payload, remote.mimeType);
+    return triggerDownloadOrCopy(remote.fileName, remote.payload, remote.mimeType);
   }
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  return triggerFileDownload(
+  const now = new Date();
+  const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return triggerDownloadOrCopy(
     `tokenscope-report-${dateStamp}.json`,
     buildTelemetryJson(state),
     'application/json;charset=utf-8'
@@ -167,12 +226,18 @@ export async function exportDashboardJson(state: DashboardState): Promise<boolea
 }
 
 export async function exportDashboardRedactedJson(state: DashboardState): Promise<boolean> {
+  const outcome = await exportDashboardRedactedJsonWithFallback(state);
+  return outcome !== 'failed';
+}
+
+export async function exportDashboardRedactedJsonWithFallback(state: DashboardState): Promise<ExportOutcome> {
   const remote = await exportHostSessions({ format: 'json', redacted: true });
   if (remote) {
-    return triggerFileDownload(remote.fileName, remote.payload, remote.mimeType);
+    return triggerDownloadOrCopy(remote.fileName, remote.payload, remote.mimeType);
   }
-  const dateStamp = new Date().toISOString().slice(0, 10);
-  return triggerFileDownload(
+  const now = new Date();
+  const dateStamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return triggerDownloadOrCopy(
     `tokenscope-report-${dateStamp}-redacted.json`,
     buildRedactedTelemetryJson(state),
     'application/json;charset=utf-8'

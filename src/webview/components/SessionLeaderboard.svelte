@@ -7,16 +7,20 @@
     SessionQuerySortKey,
     SessionQueryViewMode
   } from '../../types';
+  import { formatLocalDateKey } from '../../core/usageSummary';
   import { formatModelDisplayName } from '../../modelAliases';
-  import { formatNumber, formatDate, formatSource, formatUsd } from '../lib/formatters';
+  import { formatCompact, formatCurrency, formatDate, formatNumber, formatSource } from '../lib/formatters';
   import { hasHostSessionQuery, queryHostSessions } from '../lib/hostBridge';
   import { i18n, locale } from '../lib/i18n';
+  import { preferences, updatePreferences } from '../lib/preferencesStore';
   import SparkBars from './SparkBars.svelte';
 
   export let sessions: DashboardSession[];
   export let totalSessionCount: number | undefined = undefined;
   export let initialWorkspace = '';
   export let initialModel = '';
+  export let initialDate = '';
+  export let drillSeq = 0;
   export let onClearExternalFilters: (() => void) | undefined = undefined;
 
   const PAGE_SIZE = 20;
@@ -24,29 +28,22 @@
   let filterMode: SessionQueryFilter = 'all';
   let workspaceFilter = initialWorkspace;
   let modelFilter = initialModel;
-  let viewMode: SessionQueryViewMode = 'flat';
-  let hideSubagents = false;
+  let dateFilter = initialDate;
+  let viewMode: SessionQueryViewMode = $preferences.sessionViewMode;
+  let hideSubagents = $preferences.hideSubagents;
   let sortKey: SessionQuerySortKey = 'recent';
   let sortDesc = true;
   let page = 1;
   let expandedSessionId: string | null = null;
+  let copiedSessionId: string | null = null;
+  let copyFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
   let remoteResult: SessionQueryResult | null = null;
   let remoteLoading = false;
   let querySeq = 0;
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
-
-  // 同步外部跳转传入的筛选条件
-  let lastInitWs = initialWorkspace;
-  let lastInitModel = initialModel;
-  $: if (initialWorkspace !== lastInitWs || initialModel !== lastInitModel) {
-    lastInitWs = initialWorkspace;
-    lastInitModel = initialModel;
-    workspaceFilter = initialWorkspace;
-    modelFilter = initialModel;
-    page = 1;
-    scheduleRemoteQuery(0);
-  }
+  let lastDrillSeq = drillSeq;
+  let lastSessionsRef: DashboardSession[] | null = null;
 
   $: serverMode = hasHostSessionQuery();
 
@@ -60,6 +57,7 @@
         filter: filterMode,
         workspace: workspaceFilter || undefined,
         model: modelFilter || undefined,
+        date: dateFilter || undefined,
         hideSubagents,
         viewMode,
         sortKey,
@@ -69,6 +67,9 @@
       });
       if (seq === querySeq && res) {
         remoteResult = res;
+        if (res.page !== page) {
+          page = res.page;
+        }
       }
     } finally {
       if (seq === querySeq) remoteLoading = false;
@@ -77,18 +78,39 @@
 
   function scheduleRemoteQuery(delayMs = 180) {
     if (!serverMode) return;
-    if (searchTimer) clearTimeout(searchTimer);
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    if (delayMs <= 0) {
+      void runRemoteQuery();
+      return;
+    }
     searchTimer = setTimeout(() => {
+      searchTimer = null;
       void runRemoteQuery();
     }, delayMs);
   }
 
-  $: if (serverMode && sessions) {
-    void runRemoteQuery();
+  // 同步外部跳转（使用单调递增 drillSeq 避免重复点击同一工作区/模型失效）
+  $: if (drillSeq !== lastDrillSeq) {
+    lastDrillSeq = drillSeq;
+    workspaceFilter = initialWorkspace;
+    modelFilter = initialModel;
+    dateFilter = initialDate;
+    page = 1;
+    scheduleRemoteQuery(0);
+  }
+
+  // 仅当上游 sessions 引用实际更新时再同步服务端分页，避免切 Tab/下钻双重请求
+  $: if (serverMode && sessions && sessions !== lastSessionsRef) {
+    lastSessionsRef = sessions;
+    scheduleRemoteQuery(0);
   }
 
   onDestroy(() => {
     if (searchTimer) clearTimeout(searchTimer);
+    if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
   });
 
   // 本地内存回退过滤（VS Code Webview / 测试环境）
@@ -117,6 +139,16 @@
       .sort((a, b) => b.count - a.count);
   })();
 
+  function matchesLocalDate(session: DashboardSession, targetDate: string): boolean {
+    if (Array.isArray(session.activeDates) && session.activeDates.length > 0) {
+      return session.activeDates.includes(targetDate);
+    }
+    if (session.lastModifiedMs > 0) {
+      return formatLocalDateKey(new Date(session.lastModifiedMs)) === targetDate;
+    }
+    return false;
+  }
+
   $: localFiltered = (() => {
     const q = searchQuery.trim().toLowerCase();
     const excludeSub = hideSubagents || viewMode === 'grouped';
@@ -134,8 +166,11 @@
         const models = s.models ?? (s.primaryModel ? [s.primaryModel] : []);
         if (!models.includes(modelFilter)) return false;
       }
+      if (dateFilter && !matchesLocalDate(s, dateFilter)) {
+        return false;
+      }
       if (q) {
-        const hay = `${s.label} ${s.sessionId} ${s.workspaceName ?? ''} ${s.primaryModel ?? ''}`.toLowerCase();
+        const hay = `${s.label} ${s.sessionId} ${s.workspaceName ?? ''} ${s.primaryModel ?? ''} ${(s.models ?? []).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -161,7 +196,9 @@
   $: modelOptions = remoteResult ? remoteResult.modelOptions : localModelOptions;
   $: totalFilteredCount = remoteResult ? remoteResult.totalFiltered : localFiltered.length;
   $: totalPages = Math.max(1, Math.ceil(totalFilteredCount / PAGE_SIZE));
-  $: if (!remoteResult && page > totalPages) page = totalPages;
+  $: if (page > totalPages) {
+    page = totalPages;
+  }
   $: pagedSessions = remoteResult
     ? remoteResult.items
     : localFiltered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -175,6 +212,13 @@
 
   function setViewMode(next: SessionQueryViewMode) {
     viewMode = next;
+    updatePreferences({ sessionViewMode: next });
+    page = 1;
+    scheduleRemoteQuery(0);
+  }
+
+  function handleHideSubagentsChange() {
+    updatePreferences({ hideSubagents });
     page = 1;
     scheduleRemoteQuery(0);
   }
@@ -191,15 +235,53 @@
     scheduleRemoteQuery(0);
   }
 
+  function clearDateFilter() {
+    dateFilter = '';
+    page = 1;
+    onClearExternalFilters?.();
+    scheduleRemoteQuery(0);
+  }
+
   function clearFilters() {
     searchQuery = '';
     filterMode = 'all';
     workspaceFilter = '';
     modelFilter = '';
+    dateFilter = '';
     hideSubagents = false;
+    updatePreferences({ hideSubagents: false });
     page = 1;
     onClearExternalFilters?.();
     scheduleRemoteQuery(0);
+  }
+
+  function toggleExpand(sessionId: string) {
+    expandedSessionId = expandedSessionId === sessionId ? null : sessionId;
+  }
+
+  async function copySessionId(event: MouseEvent, sessionId: string) {
+    event.stopPropagation();
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(sessionId);
+        copiedSessionId = sessionId;
+        if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
+        copyFeedbackTimer = setTimeout(() => { copiedSessionId = null; }, 1800);
+      }
+    } catch {
+      // Ignore clipboard rejection
+    }
+  }
+
+  function getDetailBarWidths(session: DashboardSession) {
+    const l = session.latest;
+    const sum = Math.max(l.inputTokens + l.outputTokens + l.cacheReadTokens + l.cacheWriteTokens + l.reasoningTokens, 1);
+    return {
+      cache: ((l.cacheReadTokens + l.cacheWriteTokens) / sum) * 100,
+      input: (l.inputTokens / sum) * 100,
+      output: (l.outputTokens / sum) * 100,
+      reasoning: (l.reasoningTokens / sum) * 100
+    };
   }
 </script>
 
@@ -222,6 +304,7 @@
       <input
         type="search"
         class="search-input"
+        data-sessions-search="true"
         placeholder={$i18n.searchSessionsPlaceholder}
         bind:value={searchQuery}
         on:input={() => { page = 1; scheduleRemoteQuery(180); }}
@@ -240,10 +323,10 @@
     </div>
   </div>
 
-  {#if workspaceOptions.length > 0 || modelOptions.length > 0 || viewMode === 'flat'}
+  {#if workspaceOptions.length > 0 || modelOptions.length > 0 || viewMode === 'flat' || dateFilter}
     <div class="sub-toolbar">
       {#if workspaceOptions.length > 0}
-        <select class="select-chip" bind:value={workspaceFilter} on:change={() => { page = 1; scheduleRemoteQuery(0); }}>
+        <select class="select-chip" bind:value={workspaceFilter} on:change={() => { page = 1; onClearExternalFilters?.(); scheduleRemoteQuery(0); }}>
           <option value="">{$i18n.workspaceFilterAll}</option>
           <option value="__none__">{$i18n.workspaceUnbound}</option>
           {#each workspaceOptions as opt (opt.uri)}
@@ -252,21 +335,26 @@
         </select>
       {/if}
       {#if modelOptions.length > 0}
-        <select class="select-chip" bind:value={modelFilter} on:change={() => { page = 1; scheduleRemoteQuery(0); }}>
+        <select class="select-chip" bind:value={modelFilter} on:change={() => { page = 1; onClearExternalFilters?.(); scheduleRemoteQuery(0); }}>
           <option value="">{$i18n.modelFilterAll}</option>
           {#each modelOptions as opt (opt.model)}
             <option value={opt.model}>{formatModelDisplayName(opt.model)} ({opt.count})</option>
           {/each}
         </select>
       {/if}
+      {#if dateFilter}
+        <button class="date-chip" type="button" on:click={clearDateFilter}>
+          {$i18n.dateFilterChip(dateFilter)} ×
+        </button>
+      {/if}
       {#if viewMode === 'flat'}
         <label class="toggle-sub">
-          <input type="checkbox" bind:checked={hideSubagents} on:change={() => { page = 1; scheduleRemoteQuery(0); }} />
+          <input type="checkbox" bind:checked={hideSubagents} on:change={handleHideSubagentsChange} />
           <span>{$i18n.hideSubagents}</span>
         </label>
       {/if}
-      {#if searchQuery || workspaceFilter || modelFilter || filterMode !== 'all' || hideSubagents}
-        <button class="clear-btn" type="button" on:click={clearFilters}>×</button>
+      {#if searchQuery || workspaceFilter || modelFilter || dateFilter || filterMode !== 'all' || hideSubagents}
+        <button class="clear-btn" type="button" on:click={clearFilters} title="Clear filters">×</button>
       {/if}
       {#if remoteLoading}
         <span class="loading-dot">…</span>
@@ -307,7 +395,14 @@
             {@const displayTokens = showRollup ? (session.rollupTokens ?? session.latest.totalTokens) : session.latest.totalTokens}
             {@const displayCost = showRollup ? (session.rollupCostUsd ?? session.costUsd) : session.costUsd}
             {@const isExpanded = expandedSessionId === session.sessionId}
-            <tr class="data-row" on:click={() => expandedSessionId = isExpanded ? null : session.sessionId}>
+            <tr
+              class="data-row"
+              class:expanded={isExpanded}
+              tabindex="0"
+              aria-expanded={isExpanded}
+              on:click={() => toggleExpand(session.sessionId)}
+              on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleExpand(session.sessionId); } }}
+            >
               <td class="col-session">
                 <div class="session-info">
                   <div class="session-title-line">
@@ -334,8 +429,8 @@
                   <span class="tag source-{session.source}">{formatSource(session.source, $locale)}</span>
                 </div>
               </td>
-              <td class="col-num num"><span class="value-mono">{displayCost !== undefined && displayCost > 0 ? formatUsd(displayCost) : '—'}</span></td>
-              <td class="col-hit num"><span class="value-hit">{session.cacheHitRate !== undefined ? `${session.cacheHitRate.toFixed(0)}%` : '—'}</span></td>
+              <td class="col-num num"><span class="value-mono">{displayCost !== undefined && displayCost > 0 ? formatCurrency(displayCost, $preferences) : '—'}</span></td>
+              <td class="col-hit num"><span class="value-hit" title={$i18n.cacheHitFormulaHint}>{session.cacheHitRate !== undefined ? `${session.cacheHitRate.toFixed(0)}%` : '—'}</span></td>
               <td class="col-num num"><span class="value-large">{formatNumber(session.messageCount)}</span></td>
               <td class="col-total num"><span class="value-large">{formatNumber(displayTokens)}</span></td>
               <td class="col-delta num">
@@ -348,17 +443,62 @@
               <td class="col-pulse"><div class="spark-container"><SparkBars series={session.recentTotals} /></div></td>
             </tr>
             {#if isExpanded}
+              {@const barW = getDetailBarWidths(session)}
+              {@const sessionModels = session.models && session.models.length > 0 ? session.models : (session.primaryModel ? [session.primaryModel] : [])}
               <tr class="detail-row">
                 <td colspan="8">
-                  <div class="detail-grid">
-                    <span>ID: <code>{session.sessionId}</code></span>
-                    <span>{$i18n.inputShort}: <strong>{formatNumber(session.latest.inputTokens)}</strong></span>
-                    <span>{$i18n.outputShort}: <strong>{formatNumber(session.latest.outputTokens)}</strong></span>
-                    <span>{$i18n.cacheReadDesc}: <strong>{formatNumber(session.latest.cacheReadTokens)}</strong></span>
-                    <span>{$i18n.reasoningShort}: <strong>{formatNumber(session.latest.reasoningTokens)}</strong></span>
-                    {#if session.parentSessionId}
-                      <span>Parent: <code>{session.parentSessionId.slice(0, 8)}</code></span>
-                    {/if}
+                  <div class="detail-panel">
+                    <div class="detail-col">
+                      <div class="detail-bar">
+                        {#if barW.cache > 0}<span class="seg-cache" style="width: {barW.cache}%"></span>{/if}
+                        {#if barW.input > 0}<span class="seg-input" style="width: {barW.input}%"></span>{/if}
+                        {#if barW.output > 0}<span class="seg-output" style="width: {barW.output}%"></span>{/if}
+                        {#if barW.reasoning > 0}<span class="seg-reasoning" style="width: {barW.reasoning}%"></span>{/if}
+                      </div>
+                      <div class="detail-metrics">
+                        <span>{$i18n.inputShort}: <strong>{formatNumber(session.latest.inputTokens)}</strong></span>
+                        <span>{$i18n.outputShort}: <strong>{formatNumber(session.latest.outputTokens)}</strong></span>
+                        <span>{$i18n.cacheReadDesc}: <strong>{formatNumber(session.latest.cacheReadTokens)}</strong></span>
+                        <span>{$i18n.cacheWriteDesc}: <strong>{formatNumber(session.latest.cacheWriteTokens)}</strong></span>
+                        <span>{$i18n.reasoningShort}: <strong>{formatNumber(session.latest.reasoningTokens)}</strong></span>
+                      </div>
+                    </div>
+
+                    <div class="detail-col detail-meta-col">
+                      <div class="detail-id-row">
+                        <span class="detail-k">ID</span>
+                        <code class="detail-id">{session.sessionId}</code>
+                        <button
+                          type="button"
+                          class="copy-btn"
+                          on:click={(e) => copySessionId(e, session.sessionId)}
+                        >
+                          {copiedSessionId === session.sessionId ? $i18n.copiedLabel : $i18n.copyIdLabel}
+                        </button>
+                      </div>
+                      {#if sessionModels.length > 0}
+                        <div class="detail-models-row">
+                          <span class="detail-k">{$i18n.modelsUsedLabel}</span>
+                          <div class="detail-chips">
+                            {#each sessionModels as m}
+                              <span class="model-chip">{formatModelDisplayName(m)}</span>
+                            {/each}
+                          </div>
+                        </div>
+                      {/if}
+                      <div class="detail-extra-row">
+                        <span>{$i18n.snapshotsCountLabel}: <strong>{session.snapshotCount}</strong></span>
+                        {#if session.parentSessionId}
+                          <span>Parent: <code>{session.parentSessionId.slice(0, 8)}</code></span>
+                        {/if}
+                        {#if session.workspaceUri}
+                          <span class="ws-path" title={session.workspaceUri}>{session.workspaceName ?? session.workspaceUri}</span>
+                        {/if}
+                        {#if session.recentTotals.length > 1}
+                          <span class="detail-peak">Peak: <strong>{formatCompact(Math.max(...session.recentTotals))}</strong></span>
+                        {/if}
+                      </div>
+                    </div>
                   </div>
                 </td>
               </tr>
@@ -395,6 +535,7 @@
   .search-input { border: 1px solid var(--line); background: var(--surface-subtle); color: var(--text-strong); border-radius: 999px; padding: 4px 12px; font-size: 11.5px; min-width: 180px; }
   .search-input::placeholder { color: var(--muted); }
   .select-chip { border: 1px solid var(--line); background: var(--pill-active-bg); color: var(--text-strong); border-radius: 999px; padding: 3px 10px; font-size: 11px; max-width: 210px; }
+  .date-chip { border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text); border-radius: 999px; padding: 2px 10px; font-size: 11px; font-family: var(--code-font); cursor: pointer; }
   .toggle-sub { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); cursor: pointer; }
   .clear-btn { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 1px 8px; cursor: pointer; font-size: 12px; }
   .loading-dot { color: var(--accent-text); font-size: 12px; }
@@ -407,10 +548,24 @@
   .sort-btn { border: none; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
   td { padding: 10px 12px; border-bottom: 1px solid var(--surface-line); vertical-align: middle; }
   tbody tr.data-row { cursor: pointer; transition: background-color 120ms; }
-  tbody tr.data-row:hover { background: var(--surface-subtle); }
-  .detail-row td { background: var(--surface-subtle); padding: 8px 16px; }
-  .detail-grid { display: flex; flex-wrap: wrap; gap: 10px 18px; font-size: 11px; color: var(--muted); font-family: var(--code-font); }
-  .detail-grid strong, .detail-grid code { color: var(--text-strong); }
+  tbody tr.data-row:hover, tbody tr.data-row.expanded { background: var(--surface-subtle); }
+  .detail-row td { background: var(--surface-subtle); padding: 10px 16px 12px; }
+  .detail-panel { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px 20px; align-items: start; }
+  .detail-col { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+  .detail-bar { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--track-bg); gap: 1.5px; }
+  .seg-cache { background: var(--accent-cache); }
+  .seg-input { background: var(--accent); }
+  .seg-output { background: var(--accent-emerald); }
+  .seg-reasoning { background: var(--accent-indigo); }
+  .detail-metrics, .detail-extra-row { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--muted); font-family: var(--code-font); }
+  .detail-metrics strong, .detail-extra-row strong, .detail-extra-row code { color: var(--text-strong); }
+  .detail-id-row, .detail-models-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+  .detail-k { color: var(--muted); font-size: 10.5px; font-weight: 500; }
+  .detail-id { font-family: var(--code-font); font-size: 10.5px; color: var(--text-strong); word-break: break-all; }
+  .detail-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .copy-btn { border: 1px solid var(--line); background: var(--pill-active-bg); color: var(--text-strong); border-radius: 999px; padding: 1px 8px; font-size: 10px; font-family: var(--code-font); cursor: pointer; }
+  .copy-btn:hover { border-color: var(--accent); }
+  .ws-path { color: var(--accent-text); }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .col-session { min-width: 240px; width: 34%; }
   .col-mode { width: 18%; }
@@ -434,7 +589,7 @@
   .source-rpc-artifact, .source-filesystem { background: var(--surface-subtle); color: var(--muted); border: 1px solid var(--surface-line); }
   .value-large { font-size: 12px; font-weight: 600; font-family: var(--font-display); color: var(--text-strong); }
   .value-mono { font-size: 11.5px; font-family: var(--code-font); color: var(--text-strong); font-weight: 600; }
-  .value-hit { font-size: 11px; font-family: var(--code-font); color: var(--accent-emerald); }
+  .value-hit { font-size: 11px; font-family: var(--code-font); color: var(--emerald-text); }
   .delta-positive { color: var(--accent-text); font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 2px 6px; border-radius: 999px; font-family: var(--code-font); font-size: 10.5px; }
   .delta-neutral { color: var(--muted); font-family: var(--code-font); font-size: 10.5px; }
   .spark-container { width: 68px; height: 22px; }
@@ -443,4 +598,7 @@
   .page-actions { display: flex; gap: 6px; }
   .page-btn { border: 1px solid var(--line); background: var(--pill-active-bg); color: var(--text-strong); border-radius: 999px; padding: 3px 12px; font-size: 11px; cursor: pointer; }
   .page-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  @media (max-width: 820px) {
+    .detail-panel { grid-template-columns: 1fr; }
+  }
 </style>

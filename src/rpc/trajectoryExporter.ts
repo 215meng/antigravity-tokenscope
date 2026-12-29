@@ -50,7 +50,27 @@ export class TrajectoryExporter {
       const summaryById = new Map(summaries.map((summary) => [summary.sessionId, summary]));
       let unmatchedCount = 0;
 
-      for (const candidate of candidates) {
+      // Preload manifests and usage existence checks in a bounded concurrency pool (16)
+      const preloaded = new Array<{ previous: RpcArtifactManifest | null; hasUsage: boolean }>(candidates.length);
+      const PRELOAD_CONCURRENCY = 16;
+      const workerCount = Math.max(1, Math.min(PRELOAD_CONCURRENCY, candidates.length));
+      let preloadCursor = 0;
+      const preloadWorkers = Array.from({ length: workerCount }, async () => {
+        while (preloadCursor < candidates.length) {
+          const idx = preloadCursor;
+          preloadCursor += 1;
+          const sid = candidates[idx].sessionId;
+          const [previous, hasUsage] = await Promise.all([
+            this.artifactStore.loadManifest(sid),
+            this.artifactStore.hasNonEmptyUsage(sid)
+          ]);
+          preloaded[idx] = { previous, hasUsage };
+        }
+      });
+      await Promise.all(preloadWorkers);
+
+      for (let i = 0; i < candidates.length; i += 1) {
+        const candidate = candidates[i];
         let summary = summaryById.get(candidate.sessionId);
         if (!summary) {
           unmatchedCount += 1;
@@ -62,8 +82,7 @@ export class TrajectoryExporter {
           };
         }
 
-        const previous = await this.artifactStore.loadManifest(candidate.sessionId);
-        const hasUsage = await this.artifactStore.hasNonEmptyUsage(candidate.sessionId);
+        const { previous, hasUsage } = preloaded[i];
         const force = options?.force === true;
         const selectiveForce = options?.selectiveForce === true;
         const shouldForceThisSession = force || (

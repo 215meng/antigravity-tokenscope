@@ -94,6 +94,8 @@ export function buildSharedThemeCss({ host, view, embeddedFontsCss }) {
         --accent-text: #7dd3fc;
         --accent-emerald: #a7f3d0;
         --accent-cache: #a5f3fc;
+        --emerald-text: #6ee7b7;
+        --cache-text: #67e8f9;
         --accent-indigo: #c7d2fe;
         --warm: #fde68a;
         --danger: #fca5a5;
@@ -193,6 +195,8 @@ export function buildSharedThemeCss({ host, view, embeddedFontsCss }) {
         --accent-text: #0369a1;
         --accent-emerald: #34d399;
         --accent-cache: #22d3ee;
+        --emerald-text: #047857;
+        --cache-text: #0e7490;
         --accent-indigo: #818cf8;
         --warm: #d97706;
         --danger: #e11d48;

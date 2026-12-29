@@ -19,7 +19,7 @@
 
 ---
 
-![Antigravity TokenScope v1.5.0 Demo](docs/demo.gif)
+![Antigravity TokenScope v1.6.0 Demo](docs/demo.gif)
 
 ## Why Antigravity TokenScope?
 
@@ -31,10 +31,10 @@ Ever wondered how many tokens your Antigravity agents actually consumed **today*
 | :--- | :--- | :--- |
 | **Zero-Intrusion Architecture** | Runs natively via official Antigravity MCP App & Plugin APIs—**zero CDP injection, no `--remote-debugging-port` flags, immune to client DOM updates** | Requires launching Antigravity with debugging ports or patching UI DOM, brittle across host upgrades |
 | **Native Workflow** | Built right into Antigravity's left sidebar (`global`), right aux pane (`aux_pane`), and chat with instant EN/中文 switching | Requires switching to VS Code, external shells, or fragile overlay hacks |
-| **Visual Craft & Readability** | Frosted matte glass **Light & Dark themes**, offline embedded **Inter + JetBrains Mono** fonts, streamlined **`Overview / Sessions / System`** 3-tab layout | Raw unstyled logs, cramped tables, or broken system font fallbacks |
-| **Accounting Accuracy** | Orthogonal Thinking/Output split, cross-session `responseId` arbitration, reverted-branch fusion | Double-counts reasoning tokens, retries, and cloned subagent history (2x–5x inflated) |
-| **Deep Analytics & Export** | Hero **Today / Month** cards with sparklines, burn-rate & streak badges, smooth **`7d / 30d / 90d / 180d`** trend chart with day cross-linking, **Workspace Attribution**, **subagent rollups**, 5m **Cache TTL** indicator, full-history session search/filter/pagination, and **Daily CSV / Sessions CSV / JSON / Redacted JSON** export | Mixes multi-day sessions into the latest day or offers no exportable report |
-| **Incremental Performance** | 4-layer incremental engine (`< 1ms` warm dashboard read, `~100ms` single-session incremental dedup across 900+ sessions) | Re-scans full history on every open or blocks UI on cold reads |
+| **Visual Craft & Readability** | Frosted matte glass **Light & Dark themes** (WCAG high-contrast semantic inks), offline embedded **Inter + JetBrains Mono** fonts, streamlined **`Overview / Sessions / System`** 3-tab layout, and compact **Preferences Center** (`USD ↔ CNY`, budgets, shortcuts) | Raw unstyled logs, cramped tables, or broken system font fallbacks |
+| **Accounting Accuracy** | Orthogonal Thinking/Output split, cross-session `responseId` arbitration, reverted-branch fusion, post-dedup snapshot deltas, local-timezone year-rollover safety, and `transcript.jsonl` title fallback | Double-counts reasoning tokens, retries, and cloned subagent history (2x–5x inflated) |
+| **Deep Analytics & Export** | Hero **Today / Month** cards with sparklines, delta, streak, burn-rate & optional **Daily/Monthly Budget Guard**; **`7d / 30d / 90d / 180d`** trend chart; **Model Efficiency Matrix (`Bars / Matrix`)**; **Workspace Attribution**; **Day-to-Session Drill-Down**; 5m **Cache TTL**; keyboard shortcuts (`1/2/3`, `r`, `/`, `Esc`); and **Daily CSV / Sessions CSV / JSON / Redacted JSON** export with clipboard fallback | Mixes multi-day sessions into the latest day or offers no exportable report |
+| **Incremental Performance** | 4-layer incremental engine with compact `dedup-index.v3.json` (`3.54 MiB`), minified **`408 KiB`** stdio MCP server, concurrent scanning (`16x`), and `709 ms` health-check across 1,094 sessions | Re-scans full history on every open or blocks UI on cold reads |
 | **Privacy** | 100% local parsing & `127.0.0.1` loopback-only RPC; zero telemetry | Often requires external proxies, cloud sync, or open debugging ports |
 
 ---
@@ -42,15 +42,15 @@ Ever wondered how many tokens your Antigravity agents actually consumed **today*
 ## Three Native Entry Points Inside Antigravity
 
 1. **Left Sidebar Global Dashboard (`TokenScope`)**
-   Full-page Svelte 5 observatory organized into three clean frosted tabs:
-   - **Overview**: Dual **Today / Monthly Cumulative** focal cards (with sparklines, day-over-day delta, streak, & burn rate), 4-column metric strip, smooth **`7d / 30d / 90d / 180d`** Daily Trend Chart (average line, date cross-linking), interactive **Daily Activity Heatmap**, **Model Distribution** (cache hit %, `$/1M` rate, click-to-filter), **Workspace Attribution**, and **Token Mix** (with cache savings estimate).
-   - **Sessions**: Full-history server-queried ledger (`app_list_sessions`) with **`Flat / Grouped`** subagent rollup views, workspace/model filters, cost & cache hit columns, inline breakdown details, and pagination.
-   - **System**: Ingestion coverage, storage & title-coverage diagnostics, RPC export pipeline controls (**Force Export All** / **Reset Cache**), runtime config, and accounting spec.
-   Plus live **5m Prompt Cache TTL** indicator, **`Auto / Light / Dark`** theme switcher, **Daily CSV / Sessions CSV / JSON / Redacted JSON** export menu, and instant **EN / 中文** switching in the floating header bar.
-2. **Right Auxiliary Pane (`Token 用量`)**
-   Open from the side pane `+` menu for a persistent compact frosted companion card highlighting **Today**, **This Month**, **Token Mix**, **Model Distribution**, a 30-day mini heatmap, and recent sessions while you chat.
+   Full-page Svelte 5 observatory organized into three clean frosted tabs with global keyboard shortcuts (`1/2/3`, `r`, `/`, `Esc`):
+   - **Overview**: Dual **Today / Monthly Cumulative** focal cards (sparklines, midnight-safe delta, streak, burn rate, & optional **Daily/Monthly Budget Guard** bars), 4-column metric strip, smooth **`7d / 30d / 90d / 180d`** Daily Trend Chart (input-side cache hit %, year-rollover labels, keyboard-accessible points), interactive **Daily Activity Heatmap**, **Model Distribution** (**`Bars / Matrix`** efficiency switcher with cache hit %, `$/1M` rate, & cache savings), **Workspace Attribution**, and **Token Mix** (with **"View day's sessions →"** drill-down).
+   - **Sessions**: Full-history server-queried ledger (`app_list_sessions`) with **`Flat / Grouped`** subagent rollup views, workspace/model/date filters, cost & cache hit columns, keyboard-expandable two-column breakdown panels (5-way bar, `cacheWrite`, full model chips, Copy ID), and pagination.
+   - **System**: Ingestion coverage, storage & title-coverage diagnostics, RPC export pipeline controls (**Force Export All** / **Reset Cache**), runtime config + currency/budget quick controls, and accounting spec.
+   Plus live **5m Prompt Cache TTL** indicator, compact **Preferences Center** (`Auto / Light / Dark` theme, **`USD ↔ CNY`** currency & exchange rate, Daily/Monthly budgets), **Daily CSV / Sessions CSV / JSON / Redacted JSON** export menu (with clipboard fallback), and instant **EN / 中文** switching.
+2. **Right Auxiliary Pane Cockpit (`Token 用量`)**
+   Open from the side pane `+` menu for a persistent frosted companion featuring theme toggle, live 15s-ticking **5m Cache TTL**, **Today / Month** focal cards (with delta, cache savings, & budget progress), **Token Mix** (`Today / Month` toggle + input-side `Cache Hit %`), **Top 3 Workspaces**, **Model Distribution**, 30-day mini heatmap, and **expandable Session Cards** (cost, 5-way breakdown, primary model, workspace, and Open in Dashboard).
 3. **Conversational Queries (Bundled Skill)**
-   Ask `"How many tokens did I spend this month?"` or `"今天用了多少 token"` right in chat—the bundled `token-monitor` skill invokes the local MCP tools and returns an accurate breakdown.
+   Ask `"How many tokens did I spend this month?"` or `"今天用了多少 token"` right in chat—with shortened MCP server key `ts`, all 9 tools stay `≤ 56` chars and register cleanly inside Antigravity.
 
 ---
 
@@ -63,7 +63,7 @@ Ever wondered how many tokens your Antigravity agents actually consumed **today*
 
 ### Option A — Prebuilt Release ZIP (Recommended, Zero Build)
 
-1. Download `antigravity-tokenscope-v1.5.0.zip` from the [Latest Release](https://github.com/215meng/antigravity-tokenscope/releases/latest).
+1. Download `antigravity-tokenscope-v1.6.0.zip` from the [Latest Release](https://github.com/215meng/antigravity-tokenscope/releases/latest).
 2. Extract it into `~/.gemini/config/plugins/antigravity-token-monitor/` (Windows: `%USERPROFILE%\.gemini\config\plugins\antigravity-token-monitor\`).
 3. Reload Antigravity (or refresh MCP servers in Plugins Manager) and open **TokenScope**.
 
@@ -98,17 +98,17 @@ and verify the installed plugin version.
 Core (Config / UsageSummary) → Storage → Acquisition (Loopback Env / Process / SQLite) → Analysis (Dedup / Pricing) → Orchestration → Presentation (MCP App / VS Code)
 ```
 
-- **Zero Double-Counting Engine**: Prioritizes authoritative `raw.chatModel.usage`, orthogonally separates `responseOutputTokens` and `thinkingOutputTokens`, arbitrates cross-session `responseId` ownership across subagent forks, and fuses reverted/edited `PLANNER_RESPONSE` branches from `transcript.jsonl`.
-- **True Per-Day Attribution & Native SQLite Metadata**: Resolves per-step timestamps from SQLite `steps` tables and `created_at` so every call lands on its exact local calendar date, and reads `conversation_summaries.db` (read-only) to restore real session titles, map project workspaces (`WorkspaceBreakdown`), and roll up subagent costs to parent sessions.
-- **Full-History Queries & Compact Storage**: Exposes app-only MCP tools `app_list_sessions` (server-side search, filter, `Flat / Grouped` view, sort, pagination across all sessions) and `app_export_sessions` (full CSV/JSON + `redacted` export), while storing compact JSON snapshots capped at 24 entries per session (~52% smaller state files).
+- **Zero Double-Counting Engine**: Prioritizes authoritative `raw.chatModel.usage`, orthogonally separates `responseOutputTokens` and `thinkingOutputTokens`, arbitrates cross-session `responseId` ownership across subagent forks, computes snapshot deltas strictly *after* cross-session deduplication, and fuses reverted/edited `PLANNER_RESPONSE` branches from `transcript.jsonl`.
+- **True Per-Day Attribution & Native SQLite Metadata**: Resolves per-step timestamps from SQLite `steps` tables and `created_at` in local calendar time (year-rollover safe), reads `conversation_summaries.db` (read-only) plus `transcript.jsonl` header fallbacks to restore real session titles, maps project workspaces (`WorkspaceBreakdown`), and rolls up subagent costs to parent sessions.
+- **Full-History Queries & Compact Storage**: Exposes 9 short-key (`ts`) MCP tools (`≤ 56` chars) including `app_list_sessions` (search, filter, date drill-down, `Flat / Grouped` view, sort, pagination across all sessions) and `app_export_sessions` (formula-safe CSV/JSON + `redacted` export); persists compact `dedup-index.v3.json` (-44.5% size) and 12-snapshot-capped `monitor-state.json` (-35.4% size) alongside a minified **`408 KiB`** MCP server.
 - **Module Layout**:
   - `src/core/` — Host-agnostic configuration, minimal logger/disposable interfaces, and unified today/month/all-time aggregators
-  - `src/mcp/` — Antigravity MCP App stdio server (`SEP-1865` + `com.google.antigravity/ui`), loopback-verified `envLocator`, and bounded/paginated tool handlers (`app_list_sessions`, `app_export_sessions`)
-  - `src/rpc/` — Windows/macOS/Linux process detection, HTTP/HTTPS localhost RPC client, native `node:sqlite` readers (`sqliteTrajectoryReader.ts`, `conversationSummariesReader.ts`), and incremental JSONL exporter
-  - `src/parser/` & `src/monitor/` — Canonical token extraction, cross-session deduplication, token-verified file locks, workspace/subagent rollup analytics, and non-blocking polling service
-  - `src/pricing/` — LiteLLM pricing catalog matching and alias resolution (Gemini 4 family incl. Helium/Hydrogen, Gemini 3.8, Claude 5.5 / 4.6, GPT-OSS, etc.)
-  - `src/webview/` — Dual-mode Svelte 5 UI (`HostBridge` + `ThemeBridge` with `Auto / Light / Dark`), pure-frontend CSV/JSON/Redacted exporters, 5m Prompt Cache TTL indicator, `WorkspaceBreakdown`, and `src/webview/styles/designTokens.mjs` single-source theme tokens
-  - `plugin-template/` & `scripts/` — Clean open-source plugin manifest, embedded variable font generator (`generate-embedded-fonts.mjs`), single-file builder, cross-platform installer, and `health-check.mjs` (6 checks incl. storage & title coverage)
+  - `src/mcp/` — Minified (`408 KiB`) Antigravity MCP App stdio server (`SEP-1865` + `com.google.antigravity/ui`, server key `ts`), loopback-verified `envLocator`, and bounded/paginated tool handlers (`app_list_sessions` with `date`, `app_export_sessions`)
+  - `src/rpc/` — Windows/macOS/Linux process detection, HTTP/HTTPS localhost RPC client, native `node:sqlite` readers (`sqliteTrajectoryReader.ts`, `conversationSummariesReader.ts`), and concurrent (`16x`) incremental JSONL exporter
+  - `src/parser/` & `src/monitor/` — Canonical token extraction, `transcript.jsonl` title fallback, `dedup-index.v3.json` compact deduplication, post-dedup snapshot deltas, token-verified file locks, workspace/subagent rollup analytics, and low-CPU debounced polling service
+  - `src/pricing/` — LiteLLM pricing catalog matching and alias resolution (Gemini 4 family incl. Helium `M556–M562` / Hydrogen, Gemini 3.8, Claude 5.5 / 4.6, GPT-OSS, etc.)
+  - `src/webview/` — Dual-mode Svelte 5 UI (`HostBridge` + `ThemeBridge` + `preferencesStore` for `USD ↔ CNY` / Budget Guards / persistent views), `ModelUsage` Bars/Matrix view, Sidebar Cockpit (`SidebarWorkspaceUsage` + inline session cards), formula-safe CSV/JSON/Redacted exporters with clipboard fallback, and `src/webview/styles/designTokens.mjs` single-source high-contrast theme tokens
+  - `plugin-template/` & `scripts/` — Clean open-source plugin manifest (`ts` server key), embedded variable font generator (`generate-embedded-fonts.mjs`), minified single-file builder, cross-platform installer, and `health-check.mjs` (6 checks, ~709 ms, zero false positives)
 
 ---
 

@@ -11,7 +11,7 @@ const rootDir = path.resolve(__dirname, '..');
 const sourceDir = path.join(rootDir, 'dist', 'antigravity-plugin');
 
 const PLUGIN_DIR_NAME = 'antigravity-token-monitor';
-const MCP_SERVER_NAMESPACE = 'antigravity-token-monitor_token-monitor';
+const MCP_SERVER_NAMESPACE = 'antigravity-token-monitor_ts';
 
 function parseArgs(argv) {
   let targetDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', PLUGIN_DIR_NAME);

@@ -1,23 +1,38 @@
 <script lang="ts">
   import type { ActivityHeatmapBin } from '../../types';
-  import { formatCompact, formatUsd } from '../lib/formatters';
+  import { computeInputCacheHitRate } from '../lib/deriveDashboardInsights';
+  import { formatCompact, formatCurrency } from '../lib/formatters';
   import { formatModelDisplayName } from '../../modelAliases';
   import { i18n } from '../lib/i18n';
+  import {
+    preferences,
+    updatePreferences,
+    type TrendMetricMode,
+    type TrendRangeDays
+  } from '../lib/preferencesStore';
 
   export let heatmap: ActivityHeatmapBin[];
   export let selectedDate: string | null = null;
   export let onSelectDate: ((date: string | null) => void) | undefined = undefined;
 
-  type MetricMode = 'tokens' | 'cost' | 'cacheHit';
-  type RangeDays = 7 | 30 | 90 | 180;
-
-  let metric: MetricMode = 'tokens';
-  let rangeDays: RangeDays = 30;
+  let metric: TrendMetricMode = $preferences.trendMetric;
+  let rangeDays: TrendRangeDays = $preferences.trendRange;
   let hoveredIdx: number | null = null;
+
+  function selectMetric(next: TrendMetricMode) {
+    metric = next;
+    updatePreferences({ trendMetric: next });
+  }
+
+  function selectRange(next: TrendRangeDays) {
+    rangeDays = next;
+    hoveredIdx = null;
+    updatePreferences({ trendRange: next });
+  }
 
   const SVG_W = 680;
   const SVG_H = 176;
-  const PAD_L = 48;
+  const PAD_L = 52;
   const PAD_R = 14;
   const PAD_T = 18;
   const PAD_B = 26;
@@ -25,26 +40,25 @@
   const PLOT_H = SVG_H - PAD_T - PAD_B;
 
   function calcCacheHit(bin: ActivityHeatmapBin): number {
-    const total = (bin.inputTokens || 0) + (bin.outputTokens || 0) + (bin.cacheReadTokens || 0) + (bin.cacheWriteTokens || 0) + (bin.reasoningTokens || 0);
-    return total > 0 ? (bin.cacheReadTokens / total) * 100 : 0;
+    return computeInputCacheHitRate(bin.inputTokens || 0, bin.cacheReadTokens || 0) ?? 0;
   }
 
-  function getValue(bin: ActivityHeatmapBin, mode: MetricMode): number {
+  function getValue(bin: ActivityHeatmapBin, mode: TrendMetricMode): number {
     if (mode === 'cost') return bin.costUsd || 0;
     if (mode === 'cacheHit') return calcCacheHit(bin);
     return bin.totalTokens || 0;
   }
 
-  function formatMetricValue(val: number, mode: MetricMode): string {
-    if (mode === 'cost') return formatUsd(val);
+  function formatMetricValue(val: number, mode: TrendMetricMode, prefs = $preferences): string {
+    if (mode === 'cost') return formatCurrency(val, prefs);
     if (mode === 'cacheHit') return `${val.toFixed(1)}%`;
     return formatCompact(val);
   }
 
-  function shortDate(dateStr: string): string {
+  function shortDate(dateStr: string, showYear: boolean): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
-    const [, m, d] = dateStr.split('-').map(Number);
-    return `${m}/${d}`;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return showYear ? `${String(y).slice(-2)}/${m}/${d}` : `${m}/${d}`;
   }
 
   function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
@@ -61,15 +75,16 @@
   }
 
   $: bins = heatmap.slice(-rangeDays);
+  $: spansMultipleYears = bins.length >= 2 && bins[0].date.slice(0, 4) !== bins[bins.length - 1].date.slice(0, 4);
   $: values = bins.map((b) => getValue(b, metric));
   $: rawMax = Math.max(...values, 0);
   $: yMax = metric === 'cacheHit' ? 100 : (rawMax > 0 ? rawMax * 1.15 : 1);
 
   $: totalStat = metric === 'cacheHit'
     ? (() => {
-        const sumIn = bins.reduce((a, b) => a + (b.inputTokens || 0) + (b.outputTokens || 0) + (b.cacheReadTokens || 0) + (b.cacheWriteTokens || 0) + (b.reasoningTokens || 0), 0);
+        const sumInput = bins.reduce((a, b) => a + (b.inputTokens || 0), 0);
         const sumCache = bins.reduce((a, b) => a + (b.cacheReadTokens || 0), 0);
-        return sumIn > 0 ? (sumCache / sumIn) * 100 : 0;
+        return computeInputCacheHitRate(sumInput, sumCache) ?? 0;
       })()
     : values.reduce((a, b) => a + b, 0);
 
@@ -96,12 +111,12 @@
 
   $: yTicks = [0, 0.5, 1].map((t) => ({
     y: PAD_T + PLOT_H - t * PLOT_H,
-    label: formatMetricValue(yMax * t, metric)
+    label: formatMetricValue(yMax * t, metric, $preferences)
   }));
 
   $: xTickIndices = bins.length <= 7
     ? bins.map((_, i) => i)
-    : [0, Math.floor((bins.length - 1) / 3), Math.floor(((bins.length - 1) * 2) / 3), bins.length - 1];
+    : Array.from(new Set([0, Math.floor((bins.length - 1) / 3), Math.floor(((bins.length - 1) * 2) / 3), bins.length - 1]));
 
   $: hoveredPoint = hoveredIdx !== null ? chartPoints[hoveredIdx] ?? null : null;
   $: avgLineY = avgStat > 0 && metric !== 'cacheHit'
@@ -109,7 +124,7 @@
     : null;
   $: strokeStart = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent)';
   $: strokeEnd = metric === 'cost' ? 'var(--accent)' : metric === 'cacheHit' ? 'var(--accent-indigo)' : 'var(--accent-indigo)';
-  $: valueColor = metric === 'cost' ? 'var(--accent-emerald)' : metric === 'cacheHit' ? 'var(--accent-cache)' : 'var(--accent-text)';
+  $: valueColor = metric === 'cost' ? 'var(--emerald-text)' : metric === 'cacheHit' ? 'var(--cache-text)' : 'var(--accent-text)';
   $: tooltipLeftPct = hoveredPoint ? Math.min(82, Math.max(18, (hoveredPoint.x / SVG_W) * 100)) : 50;
 </script>
 
@@ -122,31 +137,31 @@
 
     <div class="controls">
       <div class="segmented" role="group" aria-label="metric">
-        <button class="seg-btn" class:active={metric === 'tokens'} type="button" on:click={() => metric = 'tokens'}>{$i18n.trendTokens}</button>
-        <button class="seg-btn" class:active={metric === 'cost'} type="button" on:click={() => metric = 'cost'}>{$i18n.trendCost}</button>
-        <button class="seg-btn" class:active={metric === 'cacheHit'} type="button" on:click={() => metric = 'cacheHit'}>{$i18n.trendCacheHit}</button>
+        <button class="seg-btn" class:active={metric === 'tokens'} type="button" on:click={() => selectMetric('tokens')}>{$i18n.trendTokens}</button>
+        <button class="seg-btn" class:active={metric === 'cost'} type="button" on:click={() => selectMetric('cost')}>{$i18n.trendCost}</button>
+        <button class="seg-btn" class:active={metric === 'cacheHit'} type="button" on:click={() => selectMetric('cacheHit')} title={$i18n.cacheHitFormulaHint}>{$i18n.trendCacheHit}</button>
       </div>
       <div class="segmented" role="group" aria-label="window">
-        <button class="seg-btn" class:active={rangeDays === 7} type="button" on:click={() => { rangeDays = 7; hoveredIdx = null; }}>{$i18n.range7d}</button>
-        <button class="seg-btn" class:active={rangeDays === 30} type="button" on:click={() => { rangeDays = 30; hoveredIdx = null; }}>{$i18n.range30d}</button>
-        <button class="seg-btn" class:active={rangeDays === 90} type="button" on:click={() => { rangeDays = 90; hoveredIdx = null; }}>{$i18n.range90d}</button>
-        <button class="seg-btn" class:active={rangeDays === 180} type="button" on:click={() => { rangeDays = 180; hoveredIdx = null; }}>{$i18n.range180d}</button>
+        <button class="seg-btn" class:active={rangeDays === 7} type="button" on:click={() => selectRange(7)}>{$i18n.range7d}</button>
+        <button class="seg-btn" class:active={rangeDays === 30} type="button" on:click={() => selectRange(30)}>{$i18n.range30d}</button>
+        <button class="seg-btn" class:active={rangeDays === 90} type="button" on:click={() => selectRange(90)}>{$i18n.range90d}</button>
+        <button class="seg-btn" class:active={rangeDays === 180} type="button" on:click={() => selectRange(180)}>{$i18n.range180d}</button>
       </div>
     </div>
   </div>
 
   <div class="summary-strip">
-    <div class="mini-stat">
+    <div class="mini-stat" title={metric === 'cacheHit' ? $i18n.cacheHitFormulaHint : ''}>
       <span class="stat-label">{metric === 'cacheHit' ? $i18n.cacheHitLabel : $i18n.trendTotalLabel}</span>
-      <span class="stat-value" style="color: {valueColor};">{formatMetricValue(totalStat, metric)}</span>
+      <span class="stat-value" style="color: {valueColor};">{formatMetricValue(totalStat, metric, $preferences)}</span>
     </div>
     <div class="mini-stat">
       <span class="stat-label">{$i18n.trendPeakLabel}</span>
-      <span class="stat-value">{formatMetricValue(peakStat, metric)}</span>
+      <span class="stat-value">{formatMetricValue(peakStat, metric, $preferences)}</span>
     </div>
     <div class="mini-stat">
       <span class="stat-label">{$i18n.trendAvgLabel}</span>
-      <span class="stat-value">{formatMetricValue(avgStat, metric)}</span>
+      <span class="stat-value">{formatMetricValue(avgStat, metric, $preferences)}</span>
     </div>
   </div>
 
@@ -154,11 +169,11 @@
     {#if hoveredPoint}
       <div class="floating-tooltip" style="left: {tooltipLeftPct}%;">
         <div class="tt-date">{hoveredPoint.bin.date}</div>
-        <div class="tt-val" style="color: {valueColor};">{formatMetricValue(hoveredPoint.val, metric)}</div>
+        <div class="tt-val" style="color: {valueColor};">{formatMetricValue(hoveredPoint.val, metric, $preferences)}</div>
         <div class="tt-sub">
           {hoveredPoint.bin.messageCount} {$i18n.msgShort}
           {#if metric !== 'cost' && hoveredPoint.bin.costUsd > 0}
-            · {formatUsd(hoveredPoint.bin.costUsd)}
+            · {formatCurrency(hoveredPoint.bin.costUsd, $preferences)}
           {/if}
         </div>
         {#if hoveredPoint.bin.topModel}
@@ -210,7 +225,7 @@
       {#each xTickIndices as i}
         {#if chartPoints[i]}
           <text x={chartPoints[i].x} y={SVG_H - 6} class="axis-label" text-anchor="middle">
-            {shortDate(chartPoints[i].bin.date)}
+            {shortDate(chartPoints[i].bin.date, spansMultipleYears || rangeDays >= 180)}
           </text>
         {/if}
       {/each}
@@ -228,8 +243,8 @@
           fill="transparent"
           style="cursor: {onSelectDate ? 'pointer' : 'default'};"
           role="button"
-          tabindex="-1"
-          aria-label="{p.bin.date}: {formatMetricValue(p.val, metric)}"
+          tabindex="0"
+          aria-label="{p.bin.date}: {formatMetricValue(p.val, metric, $preferences)}"
           on:mouseenter={() => hoveredIdx = p.idx}
           on:mouseleave={() => hoveredIdx = null}
           on:focus={() => hoveredIdx = p.idx}

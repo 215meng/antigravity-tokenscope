@@ -37,7 +37,25 @@ function applyEffectiveTheme(pref: ThemePreference): void {
   }
   if (lastHostTheme) {
     applyDocumentTheme(lastHostTheme);
+    return;
   }
+  if (typeof document.documentElement !== 'undefined') {
+    document.documentElement.removeAttribute('data-theme');
+  }
+}
+
+// Immediately apply persisted manual theme preference on initial load.
+applyEffectiveTheme(get(themePreference));
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== THEME_STORAGE_KEY) {
+      return;
+    }
+    const next = readInitialThemePreference();
+    themePreference.set(next);
+    applyEffectiveTheme(next);
+  });
 }
 
 export function setThemePreference(next: ThemePreference): void {

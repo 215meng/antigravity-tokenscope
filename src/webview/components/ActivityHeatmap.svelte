@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { ActivityHeatmapBin } from '../../types';
-  import { formatCompact, formatUsd } from '../lib/formatters';
+  import { formatCompact, formatCurrency } from '../lib/formatters';
   import { formatModelDisplayName } from '../../modelAliases';
   import { i18n, locale } from '../lib/i18n';
+  import { preferences } from '../lib/preferencesStore';
   import { onDestroy, onMount, tick } from 'svelte';
 
   export let heatmap: ActivityHeatmapBin[];
@@ -60,7 +61,7 @@
     const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1200;
     const viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
     const rawCenterX = rect.left + rect.width / 2;
-    const estimatedPopoverHeight = 250;
+    const estimatedPopoverHeight = 340;
 
     popoverX = Math.max(130, Math.min(viewportWidth - 130, rawCenterX));
     const hasRoomAbove = rect.top >= estimatedPopoverHeight + 16;
@@ -245,7 +246,7 @@
         {#if currentStreak >= 2}
           · <span class="streak-inline">{$i18n.streakLabel(currentStreak)}</span>
         {/if}
-        {#if maxTokens > 1}
+        {#if sortedNonZeroTokens.length > 0 && maxTokens > 0}
           · {$i18n.trendPeakLabel} {formatCompact(maxTokens)}
         {/if}
       </div>
@@ -282,19 +283,28 @@
               {:else}
                 {@const tokens = bin.totalTokens || 0}
                 {@const level = getHeatmapLevel(tokens, sortedNonZeroTokens, maxTokens)}
-                <div
-                  role="button"
-                  tabindex="0"
-                  class="heatmap-cell"
-                  class:selected={selectedDate === bin.date}
-                  style="background-color: var(--hm-{level}); border-color: {level === 0 ? 'var(--hm-border-0)' : 'transparent'}"
-                  on:mouseenter={(e) => handleCellEnter(e, bin)}
-                  on:mouseleave={handleCellLeave}
-                  on:focus={(e) => handleCellEnter(e, bin)}
-                  on:blur={handleCellLeave}
-                  on:click={() => { if (bin.totalTokens > 0) onSelectDate?.(selectedDate === bin.date ? null : bin.date); }}
-                  on:keydown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && bin.totalTokens > 0) { e.preventDefault(); onSelectDate?.(selectedDate === bin.date ? null : bin.date); } }}
-                ></div>
+                {#if tokens > 0}
+                  <div
+                    role="button"
+                    tabindex="0"
+                    class="heatmap-cell"
+                    class:selected={selectedDate === bin.date}
+                    aria-label="{formatDateLabel(bin.date)}: {formatCompact(tokens)} tokens"
+                    style="background-color: var(--hm-{level}); border-color: transparent"
+                    on:mouseenter={(e) => handleCellEnter(e, bin)}
+                    on:mouseleave={handleCellLeave}
+                    on:focus={(e) => handleCellEnter(e, bin)}
+                    on:blur={handleCellLeave}
+                    on:click={() => onSelectDate?.(selectedDate === bin.date ? null : bin.date)}
+                    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectDate?.(selectedDate === bin.date ? null : bin.date); } }}
+                  ></div>
+                {:else}
+                  <div
+                    class="heatmap-cell heatmap-cell--zero"
+                    style="background-color: var(--hm-0); border-color: var(--hm-border-0)"
+                    title={formatDateLabel(bin.date)}
+                  ></div>
+                {/if}
               {/if}
            {/each}
         </div>
@@ -347,7 +357,7 @@
 
     <div class="popover-row">
       <span class="popover-label">{$i18n.estimatedCostLabel}</span>
-      <span class="popover-value">{hoveredBin.costUsd > 0 ? formatUsd(hoveredBin.costUsd) : '—'}</span>
+      <span class="popover-value">{hoveredBin.costUsd > 0 ? formatCurrency(hoveredBin.costUsd, $preferences) : '—'}</span>
     </div>
     <div class="popover-row">
       <span class="popover-label">{$i18n.messagesCountLabel}</span>
@@ -518,12 +528,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .heatmap-cell:hover {
+  .heatmap-cell:not(.heatmap-cell--zero):hover {
     transform: scale(1.3);
     z-index: 10;
     position: relative;
     box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
     border-color: var(--accent-strong) !important;
+  }
+  .heatmap-cell--zero {
+    cursor: default;
   }
 
   .heatmap-popover {

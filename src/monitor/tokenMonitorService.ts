@@ -13,7 +13,7 @@ import {
   type ConversationSummariesIndex
 } from '../rpc/conversationSummariesReader';
 import { RpcArtifactStore } from '../storage/rpcArtifactStore';
-import { SnapshotStore, type StorageDiskStats } from '../storage/snapshotStore';
+import { DEFAULT_PERSISTED_SNAPSHOT_LIMIT, SnapshotStore, type StorageDiskStats } from '../storage/snapshotStore';
 import {
   ActivityHeatmapBin,
   DashboardAnalytics,
@@ -100,6 +100,8 @@ export class TokenMonitorService implements MonitorDisposable {
   private readonly pricingCatalog = new LiteLlmPricingCatalog();
   private pricingState: PricingState = {};
   private stateVersion = 0;
+  private lastPersistedPollAt = 0;
+  private hadLoadSanitization = false;
   private diskStats: StorageDiskStats & { dedupIndexBytes: number } = {
     stateFileBytes: 0,
     archiveFileCount: 0,
@@ -122,7 +124,8 @@ export class TokenMonitorService implements MonitorDisposable {
 
   private static readonly EMIT_DEBOUNCE_MS = 150;
   private static readonly MANUAL_REFRESH_DELAY_MS = TokenMonitorService.EMIT_DEBOUNCE_MS;
-  private static readonly WATCH_DEBOUNCE_MS = 3000;
+  private static readonly WATCH_DEBOUNCE_MS = 15000;
+  private static readonly SILENT_POLL_PERSIST_INTERVAL_MS = 60 * 60 * 1000;
 
   constructor(
     private readonly configProvider: () => MonitorConfig,
@@ -139,7 +142,11 @@ export class TokenMonitorService implements MonitorDisposable {
   }
 
   async initialize(options?: { waitForInitialSync?: boolean; skipInitialSync?: boolean }): Promise<void> {
-    this.state = normalizePersistedState(await this.store.load());
+    const loaded = await this.store.load();
+    const normalized = normalizePersistedStateWithReport(loaded);
+    this.state = normalized.state;
+    this.hadLoadSanitization = normalized.sanitized;
+    this.lastPersistedPollAt = this.state.lastPollAt ?? 0;
     await this.refreshDiskStats();
     this.bumpStateVersion();
     this.stopTimer();
@@ -178,15 +185,18 @@ export class TokenMonitorService implements MonitorDisposable {
   private async refreshDiskStats(): Promise<void> {
     try {
       const storeStats = await this.store.getDiskStats();
-      const dedupPath = path.join(this.configProvider().sessionRoot, '.token-monitor', 'dedup-index.v2.json');
+      const dedupV3Path = path.join(this.configProvider().sessionRoot, '.token-monitor', 'dedup-index.v3.json');
+      const dedupV2Path = path.join(this.configProvider().sessionRoot, '.token-monitor', 'dedup-index.v2.json');
       let dedupIndexBytes = 0;
-      try {
-        const st = await fsp.stat(dedupPath);
-        if (st.isFile()) {
-          dedupIndexBytes = st.size;
+      for (const candidatePath of [dedupV3Path, dedupV2Path]) {
+        try {
+          const st = await fsp.stat(candidatePath);
+          if (st.isFile()) {
+            dedupIndexBytes = st.size;
+            break;
+          }
+        } catch {
         }
-      } catch {
-        dedupIndexBytes = 0;
       }
       this.diskStats = {
         ...storeStats,
@@ -339,6 +349,7 @@ export class TokenMonitorService implements MonitorDisposable {
     const query = (params.query ?? '').trim().toLowerCase();
     const workspaceFilter = (params.workspace ?? '').trim().toLowerCase();
     const modelFilter = (params.model ?? '').trim().toLowerCase();
+    const dateFilter = (params.date ?? '').trim();
     const hideSubagents = params.hideSubagents === true || viewMode === 'grouped';
     const sortKey = params.sortKey ?? 'recent';
     const sortDesc = params.sortDesc !== false;
@@ -350,6 +361,19 @@ export class TokenMonitorService implements MonitorDisposable {
       if (filter === 'reported' && s.mode !== 'reported') return false;
       if (filter === 'estimated' && s.mode !== 'estimated') return false;
       if (hideSubagents && s.isSubagent) return false;
+      if (dateFilter) {
+        const persisted = this.state.sessions[s.sessionId];
+        const daily = persisted?.latest.dailyBreakdowns;
+        if (daily && Object.keys(daily).length > 0) {
+          if (!((daily[dateFilter]?.totalTokens ?? 0) > 0)) return false;
+        } else if (s.activeDates && s.activeDates.length > 0) {
+          if (!s.activeDates.includes(dateFilter)) return false;
+        } else if (s.lastModifiedMs > 0) {
+          if (formatLocalDateKey(s.lastModifiedMs) !== dateFilter) return false;
+        } else {
+          return false;
+        }
+      }
       if (workspaceFilter) {
         if (workspaceFilter === '__none__') {
           if (s.workspaceUri) return false;
@@ -468,6 +492,8 @@ export class TokenMonitorService implements MonitorDisposable {
           `Refresh reused persisted state: lastPollAt=${freshState.lastPollAt} ageMs=${Date.now() - freshState.lastPollAt} thresholdMs=${cooldownThresholdMs}.`
         );
         this.state = freshState;
+        this.lastPersistedPollAt = freshState.lastPollAt;
+        await this.refreshDiskStats();
         this.bumpStateVersion();
         this.lastError = undefined; // Clear stale errors on successful cooldown
         this.emit();
@@ -514,19 +540,39 @@ export class TokenMonitorService implements MonitorDisposable {
         const artifactManifests = manifests;
 
         const capturedAt = Date.now();
-        const nextSessions: PersistedState['sessions'] = { ...this.state.sessions };
+        const previousSessions = this.state.sessions;
+        const nextSessions: PersistedState['sessions'] = { ...previousSessions };
         const seenIds = new Set<string>();
+        const activeCandidateIds = new Set<string>();
+        const snapshotLimit = Math.max(1, Math.min(config.historyLimit, DEFAULT_PERSISTED_SNAPSHOT_LIMIT));
         let filesystemFallbackCandidates = 0;
-        let hasSessionMutation = false;
+        let hasSessionMutation = this.hadLoadSanitization;
 
-        for (const candidate of scanResult.sessions) {
-          const parsePlan = await resolveParsePlan(candidate, artifactStore, artifactManifests.get(candidate.sessionId));
+        // Pre-resolve parse plans with bounded concurrency (16) to eliminate serial manifest/stat bottlenecks
+        const parsePlans = new Array<Awaited<ReturnType<typeof resolveParsePlan>>>(scanResult.sessions.length);
+        const PLAN_CONCURRENCY = 16;
+        const planWorkerCount = Math.max(1, Math.min(PLAN_CONCURRENCY, scanResult.sessions.length));
+        let planCursor = 0;
+        const planWorkers = Array.from({ length: planWorkerCount }, async () => {
+          while (planCursor < scanResult.sessions.length) {
+            const idx = planCursor;
+            planCursor += 1;
+            const candidate = scanResult.sessions[idx];
+            parsePlans[idx] = await resolveParsePlan(candidate, artifactStore, artifactManifests.get(candidate.sessionId));
+          }
+        });
+        await Promise.all(planWorkers);
+
+        for (let i = 0; i < scanResult.sessions.length; i += 1) {
+          const candidate = scanResult.sessions[i];
+          const parsePlan = parsePlans[i];
           seenIds.add(candidate.sessionId);
+          activeCandidateIds.add(candidate.sessionId);
           if (parsePlan.source !== 'rpc-artifact') {
             filesystemFallbackCandidates += 1;
             this.log(`Refresh falling back to filesystem session=${candidate.sessionId}.`);
           }
-          const previous = this.state.sessions[candidate.sessionId];
+          const previous = previousSessions[candidate.sessionId];
 
           if (
             previous
@@ -535,15 +581,9 @@ export class TokenMonitorService implements MonitorDisposable {
             && hasDailyModelBreakdowns(previous.latest)
           ) {
             this.log(`Refresh reused cached session=${candidate.sessionId} total=${previous.latest.totalTokens}.`);
-            const lastSnapshot = previous.snapshots[previous.snapshots.length - 1];
-            const needsDeltaReset = !lastSnapshot || lastSnapshot.totalTokens > 0;
-            const needsReactivation = previous.lifecycle.status !== 'active';
-            if (needsDeltaReset || needsReactivation) {
+            if (previous.lifecycle.status !== 'active') {
               nextSessions[candidate.sessionId] = {
                 ...previous,
-                snapshots: needsDeltaReset
-                  ? appendSnapshot(previous.snapshots, emptySnapshotAt(previous.latest.mode, capturedAt), config.historyLimit)
-                  : previous.snapshots,
                 lifecycle: createActiveLifecycle(capturedAt)
               };
               hasSessionMutation = true;
@@ -565,14 +605,11 @@ export class TokenMonitorService implements MonitorDisposable {
             );
             effectiveLatest = previous.latest;
           }
-          const snapshot = this.calculator.calculate(previous, effectiveLatest, capturedAt);
-          this.log(
-            `Refresh parsed session=${candidate.sessionId} source=${parsePlan.source} previousTotal=${previous?.latest.totalTokens ?? 0} latestTotal=${effectiveLatest.totalTokens} deltaTotal=${snapshot.totalTokens}.`
-          );
+          // Defer snapshot delta calculation until AFTER deduplicateSessionsIncremental() so deltas compare deduped totals
           nextSessions[candidate.sessionId] = {
             signature: parsePlan.analysisSignature,
             latest: effectiveLatest,
-            snapshots: appendSnapshot(previous?.snapshots ?? [], snapshot, config.historyLimit),
+            snapshots: previous?.snapshots ?? [],
             lifecycle: createActiveLifecycle(capturedAt)
           };
       }
@@ -650,9 +687,54 @@ export class TokenMonitorService implements MonitorDisposable {
           `Refresh dedup: dirty=${dedupResult.dirtyCount} recomputed=${dedupResult.recomputedCount} total=${dedupResult.totalSessions} usedIndex=${dedupResult.usedIndex}.`
         );
 
+        // Post-dedup snapshot delta computation: ensures deltas are strictly derived from deduplicated & transcript-fused totals
+        const finalizedSessions: PersistedState['sessions'] = { ...dedupResult.sessions };
+        for (const sessionId of activeCandidateIds) {
+          const finalSession = finalizedSessions[sessionId];
+          if (!finalSession || finalSession.lifecycle.status !== 'active') {
+            continue;
+          }
+          const previous = previousSessions[sessionId];
+          const deltaSnapshot = this.calculator.calculate(previous, finalSession.latest, capturedAt);
+          const hasPositiveDelta = hasAnyNonZeroTokens(deltaSnapshot);
+          let nextSnapshots = finalSession.snapshots;
+
+          if (!previous) {
+            nextSnapshots = appendSnapshot(finalSession.snapshots, deltaSnapshot, snapshotLimit);
+          } else if (hasPositiveDelta) {
+            this.log(
+              `Refresh net delta session=${sessionId} previousTotal=${previous.latest.totalTokens} latestTotal=${finalSession.latest.totalTokens} deltaTotal=${deltaSnapshot.totalTokens}.`
+            );
+            nextSnapshots = appendSnapshot(finalSession.snapshots, deltaSnapshot, snapshotLimit);
+          } else {
+            const lastSnapshot = finalSession.snapshots[finalSession.snapshots.length - 1];
+            const needsDeltaReset = !lastSnapshot || hasAnyNonZeroTokens(lastSnapshot);
+            if (needsDeltaReset) {
+              nextSnapshots = appendSnapshot(
+                finalSession.snapshots,
+                emptySnapshotAt(finalSession.latest.mode, capturedAt),
+                snapshotLimit
+              );
+            } else if (finalSession.snapshots.length > snapshotLimit) {
+              nextSnapshots = finalSession.snapshots.slice(-snapshotLimit);
+            }
+          }
+
+          if (nextSnapshots !== finalSession.snapshots) {
+            finalizedSessions[sessionId] = {
+              ...finalSession,
+              snapshots: nextSnapshots
+            };
+            hasSessionMutation = true;
+          }
+        }
+
         if (filesystemFallbackCandidates > 0) {
           this.log(`Refresh used filesystem fallback for ${filesystemFallbackCandidates} session candidate(s).`);
         }
+
+        const shouldPersistSilentHeartbeat = this.lastPersistedPollAt === 0
+          || (capturedAt - this.lastPersistedPollAt >= TokenMonitorService.SILENT_POLL_PERSIST_INTERVAL_MS);
 
         const hasChanges = hasSessionMutation
           || dedupResult.dirtyCount > 0
@@ -660,17 +742,19 @@ export class TokenMonitorService implements MonitorDisposable {
           || this.state.lastPollAt === undefined;
 
         this.lastError = undefined;
-        if (!hasChanges) {
+        if (!hasChanges && !shouldPersistSilentHeartbeat) {
           this.state.lastPollAt = capturedAt;
           this.log(`Refresh zero-change short-circuit: skipped store.save() for ${dedupResult.totalSessions} session(s).`);
         } else {
           this.state = {
             lastPollAt: capturedAt,
-            sessions: dedupResult.sessions
+            sessions: finalizedSessions
           };
+          this.hadLoadSanitization = false;
           this.bumpStateVersion();
-          this.log(`Refresh completed: trackedSessions=${Object.keys(dedupResult.sessions).length} capturedAt=${capturedAt}.`);
+          this.log(`Refresh completed: trackedSessions=${Object.keys(finalizedSessions).length} capturedAt=${capturedAt}.`);
           await this.store.save(this.state);
+          this.lastPersistedPollAt = capturedAt;
           await this.refreshDiskStats();
         }
     } catch (error) {
@@ -802,10 +886,16 @@ export class TokenMonitorService implements MonitorDisposable {
         if (!fs.existsSync(dirPath)) {
           continue;
         }
+        const isBrainDir = dirPath === path.join(sessionRoot, 'brain');
         const watcher = fs.watch(dirPath, { persistent: false }, (_eventType, filename) => {
-          if (typeof filename === 'string' && /\.(db|db-wal|pb)$/i.test(filename)) {
-            this.scheduleWatchRefresh();
-          } else if (dirPath.endsWith('brain')) {
+          if (typeof filename !== 'string' || !filename) {
+            return;
+          }
+          if (!isBrainDir) {
+            if (/\.(db|db-wal|pb)$/i.test(filename)) {
+              this.scheduleWatchRefresh();
+            }
+          } else if (/(?:^|[\\/])(transcript\.jsonl|task\.md|implementation_plan\.md|walkthrough\.md)$/i.test(filename)) {
             this.scheduleWatchRefresh();
           }
         });
@@ -954,6 +1044,10 @@ export class TokenMonitorService implements MonitorDisposable {
   }
 
   private emit(): void {
+    if (this.listeners.size === 0) {
+      return;
+    }
+
     this.pendingEmit = true;
     if (this.emitTimer) {
       return;
@@ -961,7 +1055,8 @@ export class TokenMonitorService implements MonitorDisposable {
 
     this.emitTimer = setTimeout(() => {
       this.emitTimer = null;
-      if (!this.pendingEmit) {
+      if (!this.pendingEmit || this.listeners.size === 0) {
+        this.pendingEmit = false;
         return;
       }
 
@@ -1044,6 +1139,16 @@ function toDashboardSession(
     .sort((a, b) => b[1] - a[1])
     .map(([model]) => model);
 
+  let activeDates: string[] = [];
+  if (latest.dailyBreakdowns && Object.keys(latest.dailyBreakdowns).length > 0) {
+    activeDates = Object.entries(latest.dailyBreakdowns)
+      .filter(([, day]) => (day?.totalTokens ?? 0) > 0)
+      .map(([dateKey]) => dateKey)
+      .sort();
+  } else if (latest.totalTokens > 0 && latest.lastModifiedMs > 0) {
+    activeDates = [formatLocalDateKey(latest.lastModifiedMs)];
+  }
+
   return {
     sessionId: latest.sessionId,
     label,
@@ -1063,6 +1168,7 @@ function toDashboardSession(
     cacheHitRate: computePromptCacheHitRate(latest.inputTokens, latest.cacheReadTokens),
     primaryModel: sortedModels[0],
     models: sortedModels.slice(0, 5),
+    ...(activeDates.length > 0 ? { activeDates } : {}),
     ...(meta?.workspaceUri ? { workspaceUri: meta.workspaceUri } : {}),
     ...(meta?.workspaceName ? { workspaceName: meta.workspaceName } : {}),
     ...(meta?.projectId ? { projectId: meta.projectId } : {}),
@@ -1235,42 +1341,130 @@ function hasDailyModelBreakdowns(latest: SessionTotals): boolean {
   return true;
 }
 
-function normalizePersistedState(state: PersistedState): PersistedState {
+function hasAnyNonZeroTokens(snapshot: Pick<SessionSnapshot, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'reasoningTokens' | 'totalTokens'>): boolean {
+  return (snapshot.totalTokens ?? 0) > 0
+    || (snapshot.inputTokens ?? 0) > 0
+    || (snapshot.outputTokens ?? 0) > 0
+    || (snapshot.cacheReadTokens ?? 0) > 0
+    || (snapshot.cacheWriteTokens ?? 0) > 0
+    || (snapshot.reasoningTokens ?? 0) > 0;
+}
+
+function sanitizeSnapshots(
+  snapshots: SessionSnapshot[] | undefined,
+  latestTotalTokens: number,
+  maxLimit: number
+): { snapshots: SessionSnapshot[]; changed: boolean } {
+  if (!Array.isArray(snapshots) || snapshots.length === 0) {
+    return { snapshots: [], changed: !Array.isArray(snapshots) };
+  }
+
+  const cleaned: SessionSnapshot[] = [];
+  let changed = false;
+
+  for (const snap of snapshots) {
+    const subTotal = (snap.inputTokens || 0)
+      + (snap.outputTokens || 0)
+      + (snap.cacheReadTokens || 0)
+      + (snap.cacheWriteTokens || 0)
+      + (snap.reasoningTokens || 0);
+
+    // Drop corrupted zero-total snapshots with positive sub-fields (caused by pre-dedup diff drift)
+    if ((snap.totalTokens || 0) === 0 && subTotal > 0) {
+      changed = true;
+      continue;
+    }
+
+    // Drop impossible spike deltas larger than the session's own deduplicated total
+    if (latestTotalTokens > 0 && (snap.totalTokens || 0) > latestTotalTokens) {
+      changed = true;
+      continue;
+    }
+
+    const prev = cleaned[cleaned.length - 1];
+    // Collapse consecutive all-zero snapshots (keep latest timestamp)
+    if (prev && !hasAnyNonZeroTokens(prev) && !hasAnyNonZeroTokens(snap)) {
+      cleaned[cleaned.length - 1] = snap;
+      changed = true;
+      continue;
+    }
+
+    cleaned.push(snap);
+  }
+
+  if (cleaned.length === 0 && snapshots.length > 0) {
+    const last = snapshots[snapshots.length - 1];
+    cleaned.push(emptySnapshotAt(last.mode, last.capturedAt));
+    changed = true;
+  }
+
+  if (cleaned.length > maxLimit) {
+    return { snapshots: cleaned.slice(-maxLimit), changed: true };
+  }
+
+  return { snapshots: cleaned, changed };
+}
+
+function normalizePersistedStateWithReport(state: PersistedState): { state: PersistedState; sanitized: boolean } {
+  let sanitized = false;
+  const normalizedSessions: Record<string, PersistedSessionState> = {};
+  for (const [sessionId, session] of Object.entries(state.sessions)) {
+    const res = normalizePersistedSessionWithReport(session);
+    normalizedSessions[sessionId] = res.session;
+    if (res.sanitized) {
+      sanitized = true;
+    }
+  }
   return {
-    lastPollAt: state.lastPollAt,
-    sessions: Object.fromEntries(
-      Object.entries(state.sessions).map(([sessionId, session]) => [sessionId, normalizePersistedSession(session)])
-    )
+    state: {
+      lastPollAt: state.lastPollAt,
+      sessions: normalizedSessions
+    },
+    sanitized
   };
 }
 
-function normalizePersistedSession(session: PersistedSessionState): PersistedSessionState {
+function normalizePersistedState(state: PersistedState): PersistedState {
+  return normalizePersistedStateWithReport(state).state;
+}
+
+function normalizePersistedSessionWithReport(session: PersistedSessionState): { session: PersistedSessionState; sanitized: boolean } {
   const defaultLastSeenAt = session.latest && typeof session.latest.lastModifiedMs === 'number'
     ? session.latest.lastModifiedMs
     : Date.now();
+  const latest = session.latest ?? {
+    sessionId: 'unknown',
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    lastModifiedMs: defaultLastSeenAt,
+    mode: 'estimated' as const,
+  };
+  const { snapshots, changed } = sanitizeSnapshots(
+    session.snapshots,
+    latest.totalTokens ?? 0,
+    DEFAULT_PERSISTED_SNAPSHOT_LIMIT
+  );
   return {
-    ...session,
-    latest: session.latest ?? {
-      sessionId: 'unknown',
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      reasoningTokens: 0,
-      totalTokens: 0,
-      lastModifiedMs: defaultLastSeenAt,
-      mode: 'estimated',
+    session: {
+      ...session,
+      latest,
+      snapshots,
+      lifecycle: session.lifecycle
+        ? {
+            status: session.lifecycle.status,
+            lastSeenAt: session.lifecycle.lastSeenAt ?? defaultLastSeenAt,
+            archivedAt: session.lifecycle.archivedAt,
+          }
+        : {
+            status: 'active',
+            lastSeenAt: defaultLastSeenAt,
+          },
     },
-    lifecycle: session.lifecycle
-      ? {
-          status: session.lifecycle.status,
-          lastSeenAt: session.lifecycle.lastSeenAt ?? defaultLastSeenAt,
-          archivedAt: session.lifecycle.archivedAt,
-        }
-      : {
-          status: 'active',
-          lastSeenAt: defaultLastSeenAt,
-        },
+    sanitized: changed
   };
 }
 function createActiveLifecycle(lastSeenAt: number): SessionLifecycle {
@@ -1456,10 +1650,12 @@ function buildDashboardAnalytics(
 
   const activityHeatmap: ActivityHeatmapBin[] = [];
   const today = new Date();
-  // Include data backwards from today to 180 days ago
+  const baseYear = today.getFullYear();
+  const baseMonth = today.getMonth();
+  const baseDay = today.getDate();
+  // Include data backwards from today to 180 days ago using DST-safe local calendar arithmetic
   for (let i = 180; i >= 0; i -= 1) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
+    const d = new Date(baseYear, baseMonth, baseDay - i);
     const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const bucket = heatmapBuckets.get(dateKey);
     activityHeatmap.push({

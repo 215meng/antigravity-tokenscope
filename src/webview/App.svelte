@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { dashboardError, dashboardState } from './lib/dashboardStore';
   import { deriveDashboardInsights } from './lib/deriveDashboardInsights';
   import { i18n } from './lib/i18n';
@@ -21,6 +21,12 @@
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   }
 
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  }
+
   let todayDate = new Date();
   let todayKey = getLocalDateKey(todayDate);
   let dayCheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -28,6 +34,8 @@
   let selectedDate: string | null = null;
   let drillWorkspace = '';
   let drillModel = '';
+  let drillDate = '';
+  let drillSeq = 0;
 
   function handleTabChange(nextTab: DashboardTab) {
     activeTab = nextTab;
@@ -36,13 +44,60 @@
   function handleDrillWorkspace(workspaceUri: string) {
     drillWorkspace = workspaceUri;
     drillModel = '';
+    drillDate = '';
+    drillSeq += 1;
     activeTab = 'sessions';
   }
 
   function handleDrillModel(model: string) {
     drillModel = model;
     drillWorkspace = '';
+    drillDate = '';
+    drillSeq += 1;
     activeTab = 'sessions';
+  }
+
+  function handleDrillDate(date: string) {
+    drillDate = date;
+    drillWorkspace = '';
+    drillModel = '';
+    drillSeq += 1;
+    activeTab = 'sessions';
+  }
+
+  async function focusSessionsSearch() {
+    activeTab = 'sessions';
+    await tick();
+    const input = document.querySelector<HTMLInputElement>('[data-sessions-search="true"]');
+    input?.focus();
+    input?.select();
+  }
+
+  function handleGlobalKeydown(event: KeyboardEvent) {
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (selectedDate !== null) {
+        selectedDate = null;
+      }
+      return;
+    }
+    if (isEditableTarget(event.target)) {
+      return;
+    }
+    if (event.key === '1') {
+      activeTab = 'overview';
+    } else if (event.key === '2') {
+      activeTab = 'sessions';
+    } else if (event.key === '3') {
+      activeTab = 'system';
+    } else if (event.key === 'r' || event.key === 'R') {
+      vscodeApi.postMessage({ type: 'dashboard/refresh' });
+    } else if (event.key === '/') {
+      event.preventDefault();
+      void focusSessionsSearch();
+    }
   }
 
   onMount(() => {
@@ -55,12 +110,18 @@
         vscodeApi.postMessage({ type: 'dashboard/ready' });
       }
     }, 60_000);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleGlobalKeydown);
+    }
   });
 
   onDestroy(() => {
     if (dayCheckTimer !== null) {
       clearInterval(dayCheckTimer);
       dayCheckTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', handleGlobalKeydown);
     }
   });
 
@@ -126,6 +187,7 @@
               last30DaysBreakdown={insights.last30DaysUsage}
               {selectedDayBin}
               onClearSelectedDay={() => selectedDate = null}
+              onViewDaySessions={handleDrillDate}
               {totalCacheSavingsUsd}
             />
             {#if (insights.analytics.workspaceUsage?.length ?? 0) > 0}
@@ -143,7 +205,9 @@
             totalSessionCount={insights.summary.sessionCount}
             initialWorkspace={drillWorkspace}
             initialModel={drillModel}
-            onClearExternalFilters={() => { drillWorkspace = ''; drillModel = ''; }}
+            initialDate={drillDate}
+            {drillSeq}
+            onClearExternalFilters={() => { drillWorkspace = ''; drillModel = ''; drillDate = ''; }}
           />
         </section>
       {:else}

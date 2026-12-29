@@ -1,8 +1,8 @@
 {
   "name": "antigravity-token-monitor",
   "displayName": "Antigravity TokenScope",
-  "version": "1.5.0",
-  "description": "Native token & cost observability inside Antigravity — exact deduplicated accounting, workspace attribution, subagent rollups, full-history session queries, 5m Prompt Cache TTL status, and frosted light/dark dashboards.",
+  "version": "1.6.0",
+  "description": "Native token & cost observability inside Antigravity — exact deduplicated accounting, USD/CNY multi-currency & budget guards, model efficiency matrix, workspace attribution, day drill-down, persistent sidebar cockpit, 5m Prompt Cache TTL, and frosted light/dark dashboards.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "统计一下我本月的 Token 累计消耗和预估费用",

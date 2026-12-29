@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { ActivityHeatmapBin, TokenBreakdown } from '../../types';
-  import { formatCompact, formatNumber, formatUsd } from '../lib/formatters';
+  import { computeInputCacheHitRate } from '../lib/deriveDashboardInsights';
+  import { formatCompact, formatCurrency, formatNumber } from '../lib/formatters';
   import { formatModelDisplayName } from '../../modelAliases';
   import { i18n } from '../lib/i18n';
+  import { preferences, updatePreferences, type BreakdownPeriod } from '../lib/preferencesStore';
 
   export let breakdown: TokenBreakdown;
   export let dateLabel = '';
@@ -11,10 +13,15 @@
   export let last30DaysBreakdown: TokenBreakdown | undefined = undefined;
   export let selectedDayBin: ActivityHeatmapBin | null = null;
   export let onClearSelectedDay: (() => void) | undefined = undefined;
+  export let onViewDaySessions: ((date: string) => void) | undefined = undefined;
   export let totalCacheSavingsUsd = 0;
 
-  type BreakdownPeriod = 'today' | 'month' | '30d';
-  let activePeriod: BreakdownPeriod = 'today';
+  let activePeriod: BreakdownPeriod = $preferences.breakdownPeriod;
+
+  function setPeriod(next: BreakdownPeriod) {
+    activePeriod = next;
+    updatePreferences({ breakdownPeriod: next });
+  }
 
   $: isDayPinned = selectedDayBin !== null;
   $: activeBreakdown = isDayPinned && selectedDayBin
@@ -46,7 +53,7 @@
   $: cacheTokens = activeBreakdown.cacheReadTokens + activeBreakdown.cacheWriteTokens;
   $: categorizedTotal = activeBreakdown.inputTokens + activeBreakdown.outputTokens + cacheTokens + activeBreakdown.reasoningTokens;
   $: total = Math.max(categorizedTotal, 1);
-  $: cacheHitPct = categorizedTotal > 0 ? (activeBreakdown.cacheReadTokens / categorizedTotal) * 100 : 0;
+  $: cacheHitPct = computeInputCacheHitRate(activeBreakdown.inputTokens, activeBreakdown.cacheReadTokens);
 
   $: items = [
     { key: 'cache', label: $i18n.cacheLabel, tokens: cacheTokens, pct: (cacheTokens / total) * 100 },
@@ -68,12 +75,12 @@
       <button class="clear-day-btn" type="button" on:click={onClearSelectedDay}>× {$i18n.clearSelectedDay}</button>
     {:else if hasSwitcher}
       <div class="period-tabs" role="tablist">
-        <button class="period-tab" class:active={activePeriod === 'today'} type="button" on:click={() => activePeriod = 'today'}>{$i18n.periodToday}</button>
+        <button class="period-tab" class:active={activePeriod === 'today'} type="button" on:click={() => setPeriod('today')}>{$i18n.periodToday}</button>
         {#if monthBreakdown}
-          <button class="period-tab" class:active={activePeriod === 'month'} type="button" on:click={() => activePeriod = 'month'}>{$i18n.periodMonth}</button>
+          <button class="period-tab" class:active={activePeriod === 'month'} type="button" on:click={() => setPeriod('month')}>{$i18n.periodMonth}</button>
         {/if}
         {#if last30DaysBreakdown}
-          <button class="period-tab" class:active={activePeriod === '30d'} type="button" on:click={() => activePeriod = '30d'}>{$i18n.period30d}</button>
+          <button class="period-tab" class:active={activePeriod === '30d'} type="button" on:click={() => setPeriod('30d')}>{$i18n.period30d}</button>
         {/if}
       </div>
     {/if}
@@ -85,8 +92,8 @@
         <span class="total-number">{formatNumber(activeBreakdown.totalTokens)}</span>
         <span class="total-label">{activeFocusLabel}</span>
       </div>
-      {#if categorizedTotal > 0}
-        <span class="cache-hit-badge">
+      {#if cacheHitPct !== null}
+        <span class="cache-hit-badge" title={$i18n.cacheHitFormulaHint}>
           {$i18n.cacheHitLabel} {formatPct(cacheHitPct)}
         </span>
       {/if}
@@ -122,20 +129,27 @@
       {/if}
     </div>
 
-    {#if pinnedModels.length > 0}
-      <div class="pinned-models">
-        <div class="pinned-title">{$i18n.topModelLabel}</div>
-        {#each pinnedModels as [m, tok]}
-          <div class="pinned-row">
-            <span class="pinned-name">{formatModelDisplayName(m)}</span>
-            <span class="pinned-val">{formatCompact(tok)}</span>
-          </div>
-        {/each}
-      </div>
+    {#if isDayPinned && selectedDayBin}
+      {#if pinnedModels.length > 0}
+        <div class="pinned-models">
+          <div class="pinned-title">{$i18n.topModelLabel}</div>
+          {#each pinnedModels as [m, tok]}
+            <div class="pinned-row">
+              <span class="pinned-name">{formatModelDisplayName(m)}</span>
+              <span class="pinned-val">{formatCompact(tok)}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      {#if onViewDaySessions}
+        <button class="day-sessions-btn" type="button" on:click={() => onViewDaySessions?.(selectedDayBin.date)}>
+          {$i18n.viewDaySessions}
+        </button>
+      {/if}
     {:else if totalCacheSavingsUsd > 0.01}
       <div class="savings-pill">
         <span>{$i18n.cacheSavingsLabel}</span>
-        <strong>{formatUsd(totalCacheSavingsUsd)}</strong>
+        <strong>{formatCurrency(totalCacheSavingsUsd, $preferences)}</strong>
       </div>
     {/if}
   </div>
@@ -396,6 +410,23 @@
   }
   .savings-pill strong {
     font-family: var(--code-font);
-    color: var(--text-strong);
+    color: var(--emerald-text);
+  }
+  .day-sessions-btn {
+    width: 100%;
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent-text);
+    border-radius: var(--radius-sm);
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 140ms, background 140ms;
+  }
+  .day-sessions-btn:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
   }
 </style>

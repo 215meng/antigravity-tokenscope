@@ -5,6 +5,8 @@ import { DailyTokenBreakdown, ModelTokenBreakdown, SessionParsePlan, SessionTota
 
 const TEXT_EXTENSIONS = new Set(['.json', '.jsonl', '.md', '.txt', '.log', '.yaml', '.yml']);
 const LABEL_FILES = ['task.md', 'implementation_plan.md', 'walkthrough.md'];
+const TRANSCRIPT_HEAD_BYTES = 16 * 1024;
+const MAX_DERIVED_LABEL_LENGTH = 64;
 
 type CanonicalUsageEntry = ExtractedCanonicalUsage & {
   dateKey?: string;
@@ -110,6 +112,11 @@ export class AntigravitySessionParser {
       if (headingMatch?.[1]) {
         return headingMatch[1].trim();
       }
+    }
+
+    const transcriptTitle = await extractTitleFromTranscriptHead(candidate.sessionDir);
+    if (transcriptTitle) {
+      return transcriptTitle;
     }
 
     return candidate.labelHint;
@@ -765,4 +772,90 @@ function preferObservedNumber(...values: Array<number | undefined>): number {
   }
 
   return 0;
+}
+
+async function readFileHeadUtf8(filePath: string, maxBytes: number): Promise<string | null> {
+  let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+  try {
+    handle = await fs.open(filePath, 'r');
+    const buffer = Buffer.allocUnsafe(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    if (bytesRead <= 0) {
+      return null;
+    }
+    return buffer.subarray(0, bytesRead).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+export async function extractTitleFromTranscriptHead(sessionDir: string): Promise<string | undefined> {
+  const transcriptPath = path.join(sessionDir, '.system_generated', 'logs', 'transcript.jsonl');
+  const head = await readFileHeadUtf8(transcriptPath, TRANSCRIPT_HEAD_BYTES);
+  if (!head) {
+    return undefined;
+  }
+
+  const lines = head.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    let rawText: string | undefined;
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      if (obj.type !== 'USER_INPUT') {
+        continue;
+      }
+      rawText = firstString(obj.content, obj.text, obj.user_input, obj.message);
+    } catch {
+      // If the first USER_INPUT line exceeds 16 KiB and was truncated mid-JSON, attempt lightweight content extraction
+      if (trimmed.includes('"USER_INPUT"')) {
+        const contentMatch = trimmed.match(/"content"\s*:\s*"((?:[^"\\]|\\.)*)/);
+        if (contentMatch?.[1]) {
+          try {
+            rawText = JSON.parse(`"${contentMatch[1].replace(/\\$/, '')}"`) as string;
+          } catch {
+            rawText = contentMatch[1].replace(/\\n/g, ' ').replace(/\\"/g, '"');
+          }
+        }
+      }
+    }
+
+    if (!rawText) {
+      continue;
+    }
+
+    const cleaned = sanitizeDerivedLabel(rawText);
+    if (cleaned) {
+      return cleaned;
+    }
+  }
+
+  return undefined;
+}
+
+function sanitizeDerivedLabel(raw: string): string | undefined {
+  let text = raw
+    .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, ' ')
+    .replace(/<attached_files>[\s\S]*?<\/attached_files>/gi, ' ')
+    .replace(/<additional_metadata>[\s\S]*?<\/additional_metadata>/gi, ' ')
+    .replace(/<\/?(?:USER_REQUEST|user_query|context|instructions|ephemeral_message)[^>]*>/gi, ' ')
+    .replace(/This is a side question from the user\.[\s\S]*?disabled\./gi, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) {
+    return undefined;
+  }
+
+  if (text.length > MAX_DERIVED_LABEL_LENGTH) {
+    text = `${text.slice(0, MAX_DERIVED_LABEL_LENGTH).trimEnd()}…`;
+  }
+  return text;
 }

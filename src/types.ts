@@ -125,6 +125,7 @@ export type DashboardSession = {
   subagentCount?: number;
   rollupTokens?: number;
   rollupCostUsd?: number;
+  activeDates?: string[];
 };
 
 export type ActivityHeatmapBin = {
@@ -261,6 +262,7 @@ export type SessionQueryParams = {
   filter?: SessionQueryFilter;
   workspace?: string;
   model?: string;
+  date?: string;
   hideSubagents?: boolean;
   viewMode?: SessionQueryViewMode;
   sortKey?: SessionQuerySortKey;

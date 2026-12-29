@@ -3,10 +3,13 @@
   import { dashboardError, dashboardRefreshing, dashboardState } from '../lib/dashboardStore';
   import { deriveDashboardInsights } from '../lib/deriveDashboardInsights';
   import { i18n, toggleLocale } from '../lib/i18n';
+  import { preferences, toggleCurrency } from '../lib/preferencesStore';
+  import { cycleThemePreference, themePreference } from '../lib/themeBridge';
   import { sidebarApi } from './sidebarApi';
   import SidebarKpi from './components/SidebarKpi.svelte';
   import SidebarTokenMix from './components/SidebarTokenMix.svelte';
   import SidebarModelUsage from './components/SidebarModelUsage.svelte';
+  import SidebarWorkspaceUsage from './components/SidebarWorkspaceUsage.svelte';
   import SidebarHeatmap from './components/SidebarHeatmap.svelte';
   import SidebarSessionList from './components/SidebarSessionList.svelte';
   import SidebarSyncStatus from './components/SidebarSyncStatus.svelte';
@@ -42,6 +45,13 @@
   $: isRefreshing = $dashboardRefreshing || insights?.syncStatus === 'running';
   $: latestActiveSessionMs = insights?.sortedSessions.find((s) => s.status === 'active')?.lastModifiedMs
     ?? insights?.sortedSessions[0]?.lastModifiedMs;
+  $: themeIcon = $themePreference === 'light' ? '☀' : $themePreference === 'dark' ? '☾' : 'A';
+  $: themeLabel = $themePreference === 'light'
+    ? $i18n.themeLight
+    : $themePreference === 'dark'
+      ? $i18n.themeDark
+      : $i18n.themeAuto;
+  $: currencyGlyph = $preferences.currency === 'CNY' ? '¥' : '$';
 
   function handleRefresh() {
     sidebarApi.postMessage({ type: 'sidebar/refresh' });
@@ -69,6 +79,24 @@
         <h1 class="sidebar-title"><span>{$i18n.sidebarTitle}</span></h1>
       </div>
       <div class="sidebar-actions">
+        <button
+          class="pill-btn"
+          type="button"
+          on:click={toggleCurrency}
+          title={`${$i18n.currencyLabel}: ${$preferences.currency}`}
+          aria-label={`${$i18n.currencyLabel}: ${$preferences.currency}`}
+        >
+          {currencyGlyph}
+        </button>
+        <button
+          class="pill-btn"
+          type="button"
+          on:click={cycleThemePreference}
+          title={`${$i18n.themeSwitchTitle} (${themeLabel})`}
+          aria-label={`${$i18n.themeSwitchTitle} (${themeLabel})`}
+        >
+          {themeIcon}
+        </button>
         <button class="lang-btn" type="button" on:click={toggleLocale} title={$i18n.langSwitchTitle}>
           {$i18n.langSwitchLabel}
         </button>
@@ -100,10 +128,18 @@
         pricing={insights.pricing}
         monthlyUsage={insights.monthlyUsage}
         todayUsage={insights.todayUsage}
+        heatmap={insights.analytics.activityHeatmap}
+        models={insights.analytics.modelUsage}
         lastActivityAt={latestActiveSessionMs}
       />
-      <SidebarTokenMix breakdown={insights.todayUsage} dateLabel={insights.todayUsage.label} />
+      <SidebarTokenMix
+        breakdown={insights.todayUsage}
+        monthlyBreakdown={insights.monthlyUsage}
+        dateLabel={insights.todayUsage.label}
+        monthLabel={insights.monthlyUsage.label}
+      />
       <SidebarModelUsage models={insights.analytics.modelUsage} />
+      <SidebarWorkspaceUsage workspaces={insights.analytics.workspaceUsage ?? []} />
       <SidebarHeatmap heatmap={insights.analytics.activityHeatmap} />
       <SidebarSessionList
         sessions={insights.sortedSessions}
@@ -172,6 +208,7 @@
   }
   .sidebar-actions {
     display: flex;
+    align-items: center;
     gap: 3px;
     flex-shrink: 0;
   }
@@ -200,9 +237,9 @@
   .icon-btn svg.spinning {
     animation: spin 0.8s linear infinite;
   }
+  .pill-btn,
   .lang-btn {
     height: 22px;
-    padding: 0 7px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--line);
     background: var(--surface-subtle);
@@ -212,6 +249,17 @@
     cursor: pointer;
     transition: color 140ms, border-color 140ms, background 140ms;
   }
+  .pill-btn {
+    width: 22px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .lang-btn {
+    padding: 0 7px;
+  }
+  .pill-btn:hover,
   .lang-btn:hover {
     color: var(--text-strong);
     border-color: var(--accent);

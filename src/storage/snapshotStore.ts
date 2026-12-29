@@ -1,11 +1,12 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { formatLocalMonthKey } from '../core/usageSummary';
 import { PersistedSessionState, PersistedState } from '../types';
 
 const STATE_FILE_NAME = 'monitor-state.json';
 const ARCHIVE_FILE_PREFIX = 'monitor-state.archive-';
 const ARCHIVE_FILE_SUFFIX = '.json';
-export const DEFAULT_PERSISTED_SNAPSHOT_LIMIT = 24;
+export const DEFAULT_PERSISTED_SNAPSHOT_LIMIT = 12;
 
 export type StorageDiskStats = {
   stateFileBytes: number;
@@ -144,6 +145,7 @@ export class SnapshotStore {
 
     const activeSessions: PersistedState['sessions'] = {};
     const archivedByMonth = new Map<string, PersistedState['sessions']>();
+    const archivedSessionTargetMonth = new Map<string, string>();
 
     for (const [sessionId, session] of Object.entries(state.sessions)) {
       const trimmedSession = trimSessionSnapshots(session, DEFAULT_PERSISTED_SNAPSHOT_LIMIT);
@@ -152,6 +154,7 @@ export class SnapshotStore {
         const bucket = archivedByMonth.get(archiveMonth) ?? {};
         bucket[sessionId] = trimmedSession;
         archivedByMonth.set(archiveMonth, bucket);
+        archivedSessionTargetMonth.set(sessionId, archiveMonth);
         continue;
       }
 
@@ -163,13 +166,19 @@ export class SnapshotStore {
       JSON.stringify({ lastPollAt: state.lastPollAt, sessions: activeSessions })
     );
 
-    const reactivatedMonths = new Set<string>();
+    const affectedOldMonths = new Set<string>();
     const reactivatedSessionIds: string[] = [];
     for (const activeId of Object.keys(activeSessions)) {
       const prevMonth = this.savedArchivedSessionToMonth.get(activeId);
       if (prevMonth) {
-        reactivatedMonths.add(prevMonth);
+        affectedOldMonths.add(prevMonth);
         reactivatedSessionIds.push(activeId);
+      }
+    }
+    for (const [archivedId, targetMonth] of archivedSessionTargetMonth.entries()) {
+      const prevMonth = this.savedArchivedSessionToMonth.get(archivedId);
+      if (prevMonth && prevMonth !== targetMonth) {
+        affectedOldMonths.add(prevMonth);
       }
     }
 
@@ -181,7 +190,7 @@ export class SnapshotStore {
       const currentStat = await readFileStatKey(filePath);
       const cachedStat = this.savedArchiveFileStatByMonth.get(archiveMonth);
       if (
-        !reactivatedMonths.has(archiveMonth)
+        !affectedOldMonths.has(archiveMonth)
         && this.savedArchiveDigestByMonth.get(archiveMonth) === digest
         && currentStat !== null
         && cachedStat === currentStat
@@ -193,9 +202,16 @@ export class SnapshotStore {
       const existingShard = await this.loadJsonFile(filePath);
       const mergedShard = mergeArchiveShardSessions(existingShard?.sessions, sessions);
 
-      // 如果某个会话已经重新激活为 active，则从归档分片中剔除
-      for (const activeId of Object.keys(activeSessions)) {
-        delete mergedShard[activeId];
+      // 如果某个会话已重新激活为 active 或已迁往其他归档月份，则从当前分片剔除
+      for (const sid of Object.keys(mergedShard)) {
+        if (Object.prototype.hasOwnProperty.call(activeSessions, sid)) {
+          delete mergedShard[sid];
+          continue;
+        }
+        const targetMonth = archivedSessionTargetMonth.get(sid);
+        if (targetMonth && targetMonth !== archiveMonth) {
+          delete mergedShard[sid];
+        }
       }
 
       if (Object.keys(mergedShard).length > 0) {
@@ -220,7 +236,7 @@ export class SnapshotStore {
           this.savedArchivedSessionToMonth.set(sid, archiveMonth);
         }
       } else {
-        // 如果分片已完全被重新激活清空，才允许移除
+        // 如果分片已完全被重新激活或迁移清空，才允许移除
         await fs.unlink(filePath).catch(() => {});
         this.savedArchiveDigestByMonth.delete(archiveMonth);
         this.savedArchiveFileStatByMonth.delete(archiveMonth);
@@ -232,28 +248,45 @@ export class SnapshotStore {
     }
 
     const existingArchiveFiles = await this.listArchiveFilePaths(storageDir);
-    // 只有当现有归档分片中的会话全部已激活（或为空）时，才清理空分片，绝不误删历史月份数据
+    // 清理旧分片中已激活或已迁往其他月份的会话副本；仅当分片彻底清空时才删除文件，绝不误删历史月份数据
     for (const filePath of existingArchiveFiles) {
       if (!expectedArchiveFiles.has(filePath)) {
         const archiveMonth = extractArchiveMonthFromPath(filePath);
-        if (archiveMonth && !reactivatedMonths.has(archiveMonth) && this.savedArchiveDigestByMonth.has(archiveMonth)) {
+        if (archiveMonth && !affectedOldMonths.has(archiveMonth) && this.savedArchiveDigestByMonth.has(archiveMonth)) {
           continue;
         }
         const shard = await this.loadJsonFile(filePath);
-        let hasRemainingArchived = false;
+        const remaining: PersistedState['sessions'] = {};
+        let removedAny = false;
         if (shard?.sessions) {
           for (const [sid, sess] of Object.entries(shard.sessions)) {
-            if (!activeSessions[sid] && sess.lifecycle?.status === 'archived') {
-              hasRemainingArchived = true;
-              break;
+            const targetMonth = archivedSessionTargetMonth.get(sid);
+            if (
+              Object.prototype.hasOwnProperty.call(activeSessions, sid)
+              || (targetMonth && targetMonth !== archiveMonth)
+              || sess.lifecycle?.status !== 'archived'
+            ) {
+              removedAny = true;
+              continue;
             }
+            remaining[sid] = sess;
           }
         }
-        if (!hasRemainingArchived) {
+        const remainingIds = Object.keys(remaining);
+        if (remainingIds.length === 0) {
           await fs.unlink(filePath).catch((err) => console.warn(`[Store] Failed to delete obsolete empty ${filePath}:`, err));
           if (archiveMonth) {
             this.savedArchiveDigestByMonth.delete(archiveMonth);
             this.savedArchiveFileStatByMonth.delete(archiveMonth);
+          }
+        } else if (removedAny) {
+          await writeAtomic(filePath, JSON.stringify({ sessions: remaining }));
+          if (archiveMonth) {
+            this.savedArchiveDigestByMonth.set(archiveMonth, computeArchiveDigest(remaining));
+            const writtenStat = await readFileStatKey(filePath);
+            if (writtenStat) {
+              this.savedArchiveFileStatByMonth.set(archiveMonth, writtenStat);
+            }
           }
         }
       }
@@ -406,17 +439,15 @@ function computeArchiveDigest(sessions: Record<string, PersistedSessionState>): 
 
 function resolveArchiveMonth(session: PersistedSessionState): string {
   const archivedAt = session.lifecycle.archivedAt ?? session.lifecycle.lastSeenAt;
-  // Validate timestamp to prevent NaN-NaN paths
+  // Validate timestamp to prevent NaN-NaN paths; use local calendar month to align with daily/monthly stats
   if (!archivedAt || archivedAt <= 0) {
     console.warn(`[antigravity-token-monitor] Invalid archivedAt for session ${session.latest.sessionId}, using current month`);
-    const now = new Date();
-    return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    return formatLocalMonthKey(new Date());
   }
   const date = new Date(archivedAt);
   if (isNaN(date.getTime())) {
     console.warn(`[antigravity-token-monitor] Invalid date for session ${session.latest.sessionId}, using current month`);
-    const now = new Date();
-    return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+    return formatLocalMonthKey(new Date());
   }
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+  return formatLocalMonthKey(date);
 }

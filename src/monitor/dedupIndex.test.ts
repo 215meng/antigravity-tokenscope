@@ -316,4 +316,46 @@ describe('deduplicateSessionsIncremental', () => {
     expect(estRes.sessions[estId].latest.mode).toBe('estimated');
     expect(estRes.sessions[estId].latest.totalTokens).toBe(777);
   });
+
+  it('writes compact v3 schema, removes superseded v2/v1 files, and ignores unrelated persistedSignature drift', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'antigravity-inc-v3-'));
+    const sessionId = 'session-v3';
+    await mkdir(path.join(root, '.token-monitor', 'rpc-cache', 'v1', sessionId), { recursive: true });
+    const t1 = Date.parse('2026-12-28T10:00:00+08:00');
+    await writeFile(
+      path.join(root, '.token-monitor', 'rpc-cache', 'v1', sessionId, 'usage.jsonl'),
+      `${makeUsageLine({
+        sessionId,
+        nativeCascadeId: sessionId,
+        timestamp: t1,
+        responseId: 'resp-v3-1',
+        inputTokens: 400,
+        outputTokens: 100
+      })}\n`,
+      'utf8'
+    );
+    const v2Path = path.join(root, '.token-monitor', 'dedup-index.v2.json');
+    await writeFile(v2Path, '{"schemaVersion":2}', 'utf8');
+
+    const s1 = makeSession(sessionId, t1);
+    const res1 = await deduplicateSessionsIncremental({ [sessionId]: s1 }, root);
+    expect(res1.recomputedCount).toBe(1);
+
+    const saved = JSON.parse(await readFile(getDedupIndexPath(root), 'utf8')) as {
+      schemaVersion: number;
+      sessions: Record<string, { nativeIds: string[]; nonNativeIds: string[]; requestClaims?: unknown }>;
+    };
+    expect(saved.schemaVersion).toBe(3);
+    expect(saved.sessions[sessionId]?.nativeIds).toEqual(['resp-v3-1']);
+    expect(saved.sessions[sessionId]?.nonNativeIds).toEqual([]);
+    expect(saved.sessions[sessionId]?.requestClaims).toBeUndefined();
+    await expect(readFile(v2Path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+
+    // Changing only unrelated persisted.signature (e.g. brain/*.md edit) must NOT dirty dedup index
+    const s2 = { ...s1, signature: 'sig-different-unrelated-md-change' };
+    const res2 = await deduplicateSessionsIncremental({ [sessionId]: s2 }, root);
+    expect(res2.usedIndex).toBe(true);
+    expect(res2.dirtyCount).toBe(0);
+    expect(res2.recomputedCount).toBe(0);
+  });
 });

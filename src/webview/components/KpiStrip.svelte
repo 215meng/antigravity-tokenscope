@@ -1,14 +1,35 @@
 <script lang="ts">
   import type { ActivityHeatmapBin, DashboardState } from '../../types';
   import { createEmptyPeriodUsage, type PeriodUsageSummary } from '../../core/usageSummary';
-  import { formatNumber, formatUsd } from '../lib/formatters';
+  import { formatCurrency, formatNumber } from '../lib/formatters';
   import { i18n } from '../lib/i18n';
+  import { preferences } from '../lib/preferencesStore';
 
   export let summary: DashboardState['summary'];
   export let pricing: DashboardState['pricing'];
   export let monthlyUsage: PeriodUsageSummary = createEmptyPeriodUsage();
   export let todayUsage: PeriodUsageSummary = createEmptyPeriodUsage();
   export let heatmap: ActivityHeatmapBin[] = [];
+
+  function parseDateKey(dateStr: string): Date | null {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    if (Number.isNaN(dt.getTime()) || dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) {
+      return null;
+    }
+    return dt;
+  }
+
+  function formatDateKey(date: Date): string {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  function getBudgetTone(pct: number): 'ok' | 'warn' | 'over' {
+    if (pct >= 100) return 'over';
+    if (pct >= 75) return 'warn';
+    return 'ok';
+  }
 
   function buildSparkPath(bins: ActivityHeatmapBin[], width: number, height: number): { line: string; area: string } {
     if (!bins || bins.length < 2) {
@@ -36,8 +57,11 @@
   $: spark7 = buildSparkPath(heatmap.slice(-14), 120, 38);
   $: spark30 = buildSparkPath(heatmap.slice(-30), 120, 38);
 
-  // 今日 vs 昨日环比
-  $: yesterdayTokens = heatmap.length >= 2 ? (heatmap[heatmap.length - 2]?.totalTokens ?? 0) : 0;
+  // 今日 vs 昨日环比（严格按 todayUsage.label 的前一日精准匹配，避免跨零点错位）
+  $: todayRefDate = parseDateKey(todayUsage.label) ?? new Date();
+  $: yesterdayKey = formatDateKey(new Date(todayRefDate.getFullYear(), todayRefDate.getMonth(), todayRefDate.getDate() - 1));
+  $: yesterdayBin = heatmap.find((b) => b.date === yesterdayKey);
+  $: yesterdayTokens = yesterdayBin?.totalTokens ?? 0;
   $: todayDeltaPct = yesterdayTokens > 0
     ? ((todayUsage.totalTokens - yesterdayTokens) / yesterdayTokens) * 100
     : null;
@@ -58,15 +82,25 @@
     return streak;
   })();
 
-  // 月末预估费用（Burn Rate）
+  // 月末预估费用（Burn Rate，基于响应式 todayRefDate 避免跨月/午夜错位）
   $: projectedMonthCost = (() => {
     if (monthlyUsage.costUsd <= 0 || monthlyUsage.activeDays < 2) return null;
-    const now = new Date();
-    const dayOfMonth = Math.max(1, now.getDate());
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const dayOfMonth = Math.max(1, todayRefDate.getDate());
+    const daysInMonth = new Date(todayRefDate.getFullYear(), todayRefDate.getMonth() + 1, 0).getDate();
     if (dayOfMonth >= daysInMonth) return null;
     return (monthlyUsage.costUsd / dayOfMonth) * daysInMonth;
   })();
+
+  $: dailyBudgetPct = $preferences.dailyBudgetUsd && $preferences.dailyBudgetUsd > 0
+    ? (todayUsage.costUsd / $preferences.dailyBudgetUsd) * 100
+    : null;
+  $: monthlyBudgetPct = $preferences.monthlyBudgetUsd && $preferences.monthlyBudgetUsd > 0
+    ? (monthlyUsage.costUsd / $preferences.monthlyBudgetUsd) * 100
+    : null;
+  $: projectedOverMonthlyBudget = projectedMonthCost !== null
+    && $preferences.monthlyBudgetUsd !== null
+    && projectedMonthCost > $preferences.monthlyBudgetUsd;
+  $: zeroCurrencyText = formatCurrency(0, $preferences);
 </script>
 
 <section class="hero-overview">
@@ -80,7 +114,7 @@
               {todayDeltaPct >= 0 ? '↑' : '↓'}{Math.abs(todayDeltaPct).toFixed(0)}%
             </span>
           {/if}
-          <span class="cost-chip chip-today">{todayUsage.costUsd > 0 ? formatUsd(todayUsage.costUsd) : '$0.00'}</span>
+          <span class="cost-chip chip-today">{todayUsage.costUsd > 0 ? formatCurrency(todayUsage.costUsd, $preferences) : zeroCurrencyText}</span>
         </div>
       </div>
       <div class="focal-main-row">
@@ -107,6 +141,20 @@
           </svg>
         {/if}
       </div>
+      {#if dailyBudgetPct !== null && $preferences.dailyBudgetUsd !== null}
+        {@const dailyTone = getBudgetTone(dailyBudgetPct)}
+        <div class="budget-guard">
+          <div class="budget-meta">
+            <span class="budget-status tone-{dailyTone}">
+              {dailyBudgetPct >= 100 ? $i18n.budgetExceededLabel : $i18n.budgetUsedLabel(dailyBudgetPct)}
+            </span>
+            <span class="budget-cap">{formatCurrency(todayUsage.costUsd, $preferences)} / {formatCurrency($preferences.dailyBudgetUsd, $preferences)}</span>
+          </div>
+          <div class="budget-track">
+            <div class="budget-fill tone-{dailyTone}" style="width: {Math.min(100, Math.max(0, dailyBudgetPct))}%"></div>
+          </div>
+        </div>
+      {/if}
       <div class="micro-ruler" aria-hidden="true"></div>
     </article>
 
@@ -117,7 +165,7 @@
           {#if streakDays >= 2}
             <span class="streak-chip">{$i18n.streakLabel(streakDays)}</span>
           {/if}
-          <span class="cost-chip chip-month">{monthlyUsage.costUsd > 0 ? formatUsd(monthlyUsage.costUsd) : '$0.00'}</span>
+          <span class="cost-chip chip-month">{monthlyUsage.costUsd > 0 ? formatCurrency(monthlyUsage.costUsd, $preferences) : zeroCurrencyText}</span>
         </div>
       </div>
       <div class="focal-main-row">
@@ -131,7 +179,9 @@
             {/if}
             {#if projectedMonthCost !== null}
               <span class="dot">·</span>
-              <span>{$i18n.monthProjectionPrefix} {formatUsd(projectedMonthCost)}</span>
+              <span class:projected-warn={projectedOverMonthlyBudget}>
+                {$i18n.monthProjectionPrefix} {formatCurrency(projectedMonthCost, $preferences)}{#if projectedOverMonthlyBudget} ({$i18n.budgetProjectedOverLabel}){/if}
+              </span>
             {/if}
             <span class="dot">·</span>
             <span>{formatNumber(monthlyUsage.messageCount)} {$i18n.messagesShort}</span>
@@ -150,6 +200,20 @@
           </svg>
         {/if}
       </div>
+      {#if monthlyBudgetPct !== null && $preferences.monthlyBudgetUsd !== null}
+        {@const monthTone = getBudgetTone(monthlyBudgetPct)}
+        <div class="budget-guard">
+          <div class="budget-meta">
+            <span class="budget-status tone-{monthTone}">
+              {monthlyBudgetPct >= 100 ? $i18n.budgetExceededLabel : $i18n.budgetUsedLabel(monthlyBudgetPct)}
+            </span>
+            <span class="budget-cap">{formatCurrency(monthlyUsage.costUsd, $preferences)} / {formatCurrency($preferences.monthlyBudgetUsd, $preferences)}</span>
+          </div>
+          <div class="budget-track">
+            <div class="budget-fill tone-{monthTone}" style="width: {Math.min(100, Math.max(0, monthlyBudgetPct))}%"></div>
+          </div>
+        </div>
+      {/if}
       <div class="micro-ruler" aria-hidden="true"></div>
     </article>
   </div>
@@ -173,7 +237,7 @@
 
     <article class="metric-cell">
       <div class="metric-label">{$i18n.totalCost}</div>
-      <div class="metric-value">{pricing.pricedModelCount > 0 ? formatUsd(pricing.totalCostUsd) : $i18n.costUnavailable}</div>
+      <div class="metric-value">{pricing.pricedModelCount > 0 ? formatCurrency(pricing.totalCostUsd, $preferences) : $i18n.costUnavailable}</div>
       {#if pricing.pricedModelCount === 0 && pricing.message}
         <div class="metric-context">{pricing.message}</div>
       {/if}
@@ -256,10 +320,46 @@
     background: color-mix(in srgb, var(--warm) 10%, transparent);
   }
   .delta-chip.down {
-    color: var(--accent-emerald);
+    color: var(--emerald-text);
     border-color: color-mix(in srgb, var(--accent-emerald) 30%, transparent);
     background: color-mix(in srgb, var(--accent-emerald) 10%, transparent);
   }
+  .projected-warn {
+    color: var(--warm);
+    font-weight: 500;
+  }
+  .budget-guard {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 2px;
+  }
+  .budget-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 10.5px;
+    font-family: var(--code-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .budget-status.tone-ok { color: var(--accent-text); }
+  .budget-status.tone-warn { color: var(--warm); font-weight: 600; }
+  .budget-status.tone-over { color: var(--danger); font-weight: 600; }
+  .budget-cap { color: var(--muted); }
+  .budget-track {
+    height: 2.5px;
+    border-radius: 999px;
+    background: var(--track-bg);
+    overflow: hidden;
+  }
+  .budget-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.45s var(--ease-spring);
+  }
+  .budget-fill.tone-ok { background: var(--accent); }
+  .budget-fill.tone-warn { background: var(--warm); }
+  .budget-fill.tone-over { background: var(--danger); }
   .streak-chip {
     color: var(--accent-text);
     border-color: color-mix(in srgb, var(--accent) 26%, transparent);

@@ -179,7 +179,8 @@ function buildDemoDashboardState(extraTodayTokens = 0) {
       workspaceName: 'antigravity/tokenscope',
       subagentCount: item.sessionId === 'demo-inc-dedup-engine' ? 4 : 0,
       rollupTokens: item.sessionId === 'demo-inc-dedup-engine' ? item.total + 11_200_000 : undefined,
-      rollupCostUsd: item.sessionId === 'demo-inc-dedup-engine' ? 21.84 : undefined
+      rollupCostUsd: item.sessionId === 'demo-inc-dedup-engine' ? 21.84 : undefined,
+      activeDates: [formatLocalDate(now)]
     };
   });
 
@@ -251,11 +252,11 @@ function buildDemoDashboardState(extraTodayTokens = 0) {
       }
     },
     diagnostics: {
-      stateFileBytes: 1_798_411,
-      dedupIndexBytes: 6_406_564,
+      stateFileBytes: 1_437_791,
+      dedupIndexBytes: 3_711_959,
       archiveFileCount: 2,
-      titleCoveragePct: 76.8,
-      totalSnapshots: 5350,
+      titleCoveragePct: 79.6,
+      totalSnapshots: 2459,
       summariesDbAvailable: true,
       pricingSource: 'litellm'
     }
@@ -503,10 +504,10 @@ function buildStageHtml() {
     <header class="hud-topbar">
       <div class="hud-left">
         <span class="hud-dot"></span>
-        <span>ANTIGRAVITY TOKENSCOPE v1.5.0</span>
+        <span>ANTIGRAVITY TOKENSCOPE v1.6.0</span>
       </div>
       <div id="hudScene" class="hud-scene">01 // FROSTED TELEMETRY</div>
-      <div class="hud-right">ZERO-INTRUSION · INTER + JETBRAINS MONO · ZH / EN</div>
+      <div class="hud-right">ZERO-INTRUSION · USD/CNY · BUDGET GUARD · ZH / EN</div>
     </header>
     <main class="viewport-area">
       <div class="frame-shell dash-shell">
@@ -517,7 +518,7 @@ function buildStageHtml() {
       </div>
     </main>
     <footer class="hud-bottom">
-      <span><strong>ENGINE</strong> ZERO DOUBLE-COUNTING · INCREMENTAL DEDUP · CSV/JSON EXPORT</span>
+      <span><strong>ENGINE</strong> DEDUP-V3 · POST-DEDUP DELTAS · MATRIX · SIDEBAR COCKPIT</span>
       <span><strong>PROTOCOL</strong> SEP-1865 MCP APP · 100% LOCAL · MIT</span>
     </footer>
     <div id="cursorRing" class="cursor-ring"></div>
@@ -565,6 +566,31 @@ function buildStageHtml() {
       }
 
       if (msg.method === 'tools/call' && msg.id !== undefined) {
+        const toolName = msg.params && msg.params.name;
+        if (toolName === 'app_list_sessions') {
+          target.postMessage({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              content: [{ type: 'text', text: 'ok' }],
+              structuredContent: {
+                items: activeState.sessions,
+                totalFiltered: activeState.sessions.length,
+                totalSessions: activeState.summary.sessionCount,
+                page: 1,
+                pageSize: 20,
+                workspaceOptions: [
+                  { uri: 'file:///demo/antigravity/tokenscope', name: 'antigravity/tokenscope', count: activeState.sessions.length }
+                ],
+                modelOptions: [
+                  { model: 'gemini-4-hydrogen', count: 5 },
+                  { model: 'gemini-3.8-flash', count: 6 }
+                ]
+              }
+            }
+          }, '*');
+          return;
+        }
         const isRefresh = Boolean(msg.params && msg.params.arguments && msg.params.arguments.refresh);
         const delayMs = isRefresh ? 420 : 20;
         if (isRefresh) {
@@ -905,7 +931,7 @@ async function run() {
     // Scene 2 (20 - 44): Smooth Trend Crosshair & Heatmap Inspection
     await cdp.evalJs(`window.__demoApi.setScene('02 // TREND RETICLE & HEATMAP', false)`);
     const cell1 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.trend-svg rect[role="button"]', 21)`);
-    const cell2 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.heatmap-cell', 145)`);
+    const cell2 = await cdp.evalJs(`window.__demoApi.getDashTargetPos('.heatmap-cell:not(.heatmap-cell--zero)', 130)`);
     for (let f = 0; f < 24; f++) {
       if (f === 2 && cell1) {
         await cdp.evalJs(`window.__demoApi.setCursor(${cell1.x.toFixed(1)}, ${cell1.y.toFixed(1)}, true, false)`);
@@ -913,9 +939,9 @@ async function run() {
       } else if (f === 12 && cell2) {
         await cdp.evalJs(`window.__demoApi.triggerDashLeave('.trend-svg rect[role="button"]', 21)`);
         await cdp.evalJs(`window.__demoApi.setCursor(${cell2.x.toFixed(1)}, ${cell2.y.toFixed(1)}, true, false)`);
-        await cdp.evalJs(`window.__demoApi.triggerDashHover('.heatmap-cell', 145)`);
+        await cdp.evalJs(`window.__demoApi.triggerDashHover('.heatmap-cell:not(.heatmap-cell--zero)', 130)`);
       } else if (f === 23) {
-        await cdp.evalJs(`window.__demoApi.triggerDashLeave('.heatmap-cell', 145)`);
+        await cdp.evalJs(`window.__demoApi.triggerDashLeave('.heatmap-cell:not(.heatmap-cell--zero)', 130)`);
       }
       await captureFrame();
       await sleep(35);

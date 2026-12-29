@@ -29,6 +29,31 @@ export function formatUsd(value: number): string {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(safe);
 }
 
+export type CurrencyFormatOptions = {
+  currency?: 'USD' | 'CNY';
+  usdToCnyRate?: number;
+};
+
+export function formatCurrency(usdValue: number, options?: CurrencyFormatOptions): string {
+  const safeUsd = Number.isFinite(usdValue) ? usdValue : 0;
+  if (options?.currency === 'CNY') {
+    const rate =
+      typeof options.usdToCnyRate === 'number' && Number.isFinite(options.usdToCnyRate) && options.usdToCnyRate > 0
+        ? options.usdToCnyRate
+        : 7.25;
+    const cny = safeUsd * rate;
+    const abs = Math.abs(cny);
+    const digits = abs >= 1 ? 2 : abs >= 0.01 ? 3 : 4;
+    const sign = cny < 0 ? '-' : '';
+    const formatted = abs.toLocaleString('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits
+    });
+    return `${sign}¥${formatted}`;
+  }
+  return formatUsd(safeUsd);
+}
+
 export function formatDate(timestamp: number, locale: Locale = 'en'): string {
   return new Date(timestamp).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US');
 }

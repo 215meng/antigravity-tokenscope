@@ -250,4 +250,37 @@ describe('AntigravitySessionParser', () => {
     expect(jsonRes.modelTotals?.['gemini-4-hydrogen']).toBe(800);
   });
 
+  it('derives readable fallback label from transcript.jsonl head USER_INPUT when artifact markdown files are absent', async () => {
+    const sessionDir = await mkdtemp(path.join(tmpdir(), 'antigravity-parser-title-'));
+    const logsDir = path.join(sessionDir, '.system_generated', 'logs');
+    await mkdir(logsDir, { recursive: true });
+
+    const longPrompt = '<USER_REQUEST>\n  帮我排查   TokenScope 跨年热力图、归档分片错月和快照暴增的根因，并输出按严重度分级的详细修复方案、代码位置、测试覆盖与真实性能对比数据报告  \n</USER_REQUEST>';
+    await writeFile(
+      path.join(logsDir, 'transcript.jsonl'),
+      [
+        JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'ignored assistant response' }),
+        JSON.stringify({ type: 'USER_INPUT', content: longPrompt }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'x'.repeat(30_000) })
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
+    const parsePlan: SessionParsePlan = {
+      sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      sessionDir,
+      labelHint: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      lastModifiedMs: Date.now(),
+      tokenFilePaths: [],
+      analysisSignature: 'sig-title',
+      source: 'filesystem'
+    };
+
+    const result = await new AntigravitySessionParser(1024 * 1024).parse(parsePlan);
+    expect(result.label).not.toBe(parsePlan.labelHint);
+    expect(result.label.startsWith('帮我排查 TokenScope 跨年热力图、归档分片错月和快照暴增的根因')).toBe(true);
+    expect(result.label.endsWith('…')).toBe(true);
+    expect(result.label.length).toBeLessThanOrEqual(65);
+  });
+
 });

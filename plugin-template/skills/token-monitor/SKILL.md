@@ -5,13 +5,13 @@ description: Antigravity TokenScope — Antigravity 原生 Token 使用量、本
 
 # Antigravity TokenScope
 
-本插件（Antigravity TokenScope）直接运行在 Antigravity 内部，自动扫描本地 `~/.gemini/antigravity` 会话、只读解析 `conversation_summaries.db` 与本机 Language Server 通信，提供零重复、零云端上传的高精度每日/每月 Token 消耗、项目工作区归因、主会话与子代理成本总账、5m Prompt Cache TTL 状态、全量会话检索与 LiteLLM 估算费用（支持脱敏导出）。
+本插件（Antigravity TokenScope）直接运行在 Antigravity 内部，自动扫描本地 `~/.gemini/antigravity` 会话、只读解析 `conversation_summaries.db` 与本机 Language Server 通信，提供零重复、零云端上传的高精度每日/每月 Token 消耗、USD/CNY 多币种与日/月预算警戒、模型效率矩阵、项目工作区归因、主会话与子代理成本总账、按日下钻与全量会话检索、5m Prompt Cache TTL 实时状态、Sidebar 常驻驾驶舱与脱敏导出。
 
 ## 可用工具与推荐动作
 
-1. **在右侧辅助栏打开实时精简面板（默认推荐）**：
-   当用户希望边聊边看实时数据、查看今日/本月汇总或打开侧栏面板时，调用 `open_token_sidebar`（可在右侧辅助栏弹出/刷新，同时返回完整本月与今日用量摘要）。
+1. **在右侧辅助栏打开常驻驾驶舱面板（默认推荐）**：
+   当用户希望边聊边看实时数据、查看今日/本月汇总、Top 工作区或原地展开会话明细时，调用 `open_token_sidebar`（可在右侧辅助栏弹出/刷新，同时返回完整本月与今日用量摘要）。
 2. **打开全页可观测性大屏**：
-   当用户要求打开完整大屏、查看日历热力图、当日 Token 细分或全部会话详情时，调用 `open_token_dashboard`（也可引导用户直接点击左侧导航栏中的 **TokenScope** 入口）。
-3. **纯文本快速查询用量（如已启用）**：
-   若宿主启用了 `get_token_usage_summary`，也可直接调用查询 `today` / `month` / `all` 周期汇总。
+   当用户要求打开完整大屏、查看趋势图/热力图、模型效率矩阵、当日 Token 细分或按日检索全部会话时，调用 `open_token_dashboard`（也可引导用户直接点击左侧导航栏中的 **TokenScope** 入口）。
+3. **纯文本快速查询用量**：
+   调用 `get_token_usage_summary` 可直接返回 `today` / `month` / `all` 周期汇总文本与结构化摘要。

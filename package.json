@@ -1,8 +1,8 @@
 {
   "name": "antigravity-token-monitor",
   "displayName": "Antigravity TokenScope",
-  "description": "Antigravity TokenScope — 原生运行在 Antigravity 内的 Token 与成本可观测性插件，支持精准去重核算、工作区归因、主会话子代理总账、全量会话检索、5m Cache TTL 指示灯、双主题雾面看板与脱敏导出。",
-  "version": "1.5.0",
+  "description": "Antigravity TokenScope — 原生运行在 Antigravity 内的 Token 与成本可观测性插件，支持精准去重核算、USD↔CNY 多币种与日/月预算警戒、模型效率矩阵、工作区归因、按日下钻、Sidebar 常驻驾驶舱、5m Cache TTL 与双主题雾面看板。",
+  "version": "1.6.0",
   "publisher": "ddarkr",
   "author": {
     "name": "215meng",

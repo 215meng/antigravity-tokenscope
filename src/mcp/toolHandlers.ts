@@ -1,4 +1,4 @@
-import { buildCompactUsageSummary, formatUsageSummaryText } from '../core/usageSummary';
+import { buildCompactUsageSummary, formatLocalDateKey, formatUsageSummaryText } from '../core/usageSummary';
 import type { DashboardState, SessionQueryParams, SessionQueryResult } from '../types';
 
 export interface McpMonitorController {
@@ -25,6 +25,7 @@ type SummaryArgs = {
 
 const MAX_TRAJECTORY_SAFE_BYTES = 700 * 1024;
 const DEFAULT_MAX_VIEW_SESSIONS = 150;
+const MAX_BOUNDED_CACHE_ENTRIES = 8;
 
 const boundedStateCache = new WeakMap<DashboardState['sessions'], Map<string, DashboardState>>();
 
@@ -91,6 +92,12 @@ export function buildBoundedDashboardState(
   if (!sessionCache) {
     sessionCache = new Map<string, DashboardState>();
     boundedStateCache.set(state.sessions, sessionCache);
+  }
+  if (sessionCache.size >= MAX_BOUNDED_CACHE_ENTRIES) {
+    const oldestKey = sessionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      sessionCache.delete(oldestKey);
+    }
   }
   sessionCache.set(cacheKey, candidate);
   return candidate;
@@ -210,6 +217,7 @@ function fallbackQuerySessions(state: DashboardState, params: SessionQueryParams
   const viewMode = params.viewMode ?? 'flat';
   const workspace = (params.workspace ?? '').trim().toLowerCase();
   const model = (params.model ?? '').trim().toLowerCase();
+  const dateFilter = (params.date ?? '').trim();
   const hideSubagents = params.hideSubagents === true || viewMode === 'grouped';
   const sortKey = params.sortKey ?? 'recent';
   const sortDesc = params.sortDesc !== false;
@@ -234,6 +242,15 @@ function fallbackQuerySessions(state: DashboardState, params: SessionQueryParams
     if (filter === 'reported' && s.mode !== 'reported') return false;
     if (filter === 'estimated' && s.mode !== 'estimated') return false;
     if (hideSubagents && s.isSubagent) return false;
+    if (dateFilter) {
+      if (s.activeDates && s.activeDates.length > 0) {
+        if (!s.activeDates.includes(dateFilter)) return false;
+      } else if (s.lastModifiedMs > 0) {
+        if (formatLocalDateKey(new Date(s.lastModifiedMs)) !== dateFilter) return false;
+      } else {
+        return false;
+      }
+    }
     if (workspace) {
       if (workspace === '__none__') {
         if (s.workspaceUri) return false;
@@ -246,20 +263,38 @@ function fallbackQuerySessions(state: DashboardState, params: SessionQueryParams
       if (!list.some((m) => m.toLowerCase() === model)) return false;
     }
     if (query) {
-      const text = `${s.label} ${s.sessionId} ${s.workspaceName ?? ''} ${s.primaryModel ?? ''}`.toLowerCase();
+      const text = [
+        s.label,
+        s.sessionId,
+        s.workspaceName ?? '',
+        s.primaryModel ?? '',
+        ...(s.models ?? [])
+      ].join(' ').toLowerCase();
       if (!text.includes(query)) return false;
     }
     return true;
   });
 
+  const useRollup = viewMode === 'grouped';
   const sorted = [...filtered].sort((a, b) => {
     let diff = 0;
-    if (sortKey === 'total') diff = a.latest.totalTokens - b.latest.totalTokens;
-    else if (sortKey === 'cost') diff = (a.costUsd ?? 0) - (b.costUsd ?? 0);
-    else if (sortKey === 'messages') diff = a.messageCount - b.messageCount;
-    else if (sortKey === 'delta') diff = a.latestDelta.totalTokens - b.latestDelta.totalTokens;
-    else if (sortKey === 'cacheHit') diff = (a.cacheHitRate ?? -1) - (b.cacheHitRate ?? -1);
-    else diff = a.lastModifiedMs - b.lastModifiedMs;
+    if (sortKey === 'total') {
+      const va = useRollup ? (a.rollupTokens ?? a.latest.totalTokens) : a.latest.totalTokens;
+      const vb = useRollup ? (b.rollupTokens ?? b.latest.totalTokens) : b.latest.totalTokens;
+      diff = va - vb;
+    } else if (sortKey === 'cost') {
+      const va = useRollup ? (a.rollupCostUsd ?? a.costUsd ?? 0) : (a.costUsd ?? 0);
+      const vb = useRollup ? (b.rollupCostUsd ?? b.costUsd ?? 0) : (b.costUsd ?? 0);
+      diff = va - vb;
+    } else if (sortKey === 'messages') {
+      diff = a.messageCount - b.messageCount;
+    } else if (sortKey === 'delta') {
+      diff = a.latestDelta.totalTokens - b.latestDelta.totalTokens;
+    } else if (sortKey === 'cacheHit') {
+      diff = (a.cacheHitRate ?? -1) - (b.cacheHitRate ?? -1);
+    } else {
+      diff = a.lastModifiedMs - b.lastModifiedMs;
+    }
     return sortDesc ? -diff : diff;
   });
 
@@ -284,7 +319,10 @@ function fallbackQuerySessions(state: DashboardState, params: SessionQueryParams
 }
 
 function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -338,6 +376,8 @@ export async function handleAppExportSessions(
     lastModifiedIso: s.lastModifiedMs > 0 ? new Date(s.lastModifiedMs).toISOString() : ''
   }));
 
+  const localDateTag = formatLocalDateKey(new Date());
+
   if (format === 'json') {
     const payload = JSON.stringify({
       exportedAt: new Date().toISOString(),
@@ -355,7 +395,7 @@ export async function handleAppExportSessions(
       structuredContent: {
         format: 'json',
         redacted,
-        fileName: `tokenscope-report-${new Date().toISOString().slice(0, 10)}${redacted ? '-redacted' : ''}.json`,
+        fileName: `tokenscope-report-${localDateTag}${redacted ? '-redacted' : ''}.json`,
         mimeType: 'application/json;charset=utf-8',
         payload
       }
@@ -374,7 +414,7 @@ export async function handleAppExportSessions(
     structuredContent: {
       format: 'csv',
       redacted,
-      fileName: `tokenscope-sessions-${new Date().toISOString().slice(0, 10)}${redacted ? '-redacted' : ''}.csv`,
+      fileName: `tokenscope-sessions-${localDateTag}${redacted ? '-redacted' : ''}.csv`,
       mimeType: 'text/csv;charset=utf-8',
       payload
     }

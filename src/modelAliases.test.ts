@@ -86,8 +86,18 @@ describe('modelAliases', () => {
   it('prevents mis-merging distinct pricing tiers (o1-pro, gpt-4o-realtime, gemini-3.1-flash-lite) and resolves M531/M557', () => {
     expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M531')).toBe('gemini-4-hydrogen');
     expect(canonicalizeModelId('MODEL_PLACEHOLDER_M531')).toBe('gemini-4-hydrogen');
+    expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M556')).toBe('gemini-4-helium');
+    expect(resolveModelPlaceholder('1556')).toBe('gemini-4-helium');
     expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M557')).toBe('gemini-4-helium');
+    expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M558')).toBe('gemini-4-helium');
+    expect(resolveModelPlaceholder('1558')).toBe('gemini-4-helium');
+    expect(resolveModelPlaceholder('MODEL_PLACEHOLDER_M562')).toBe('gemini-4-helium');
+    expect(resolveModelPlaceholder('1562')).toBe('gemini-4-helium');
+    expect(canonicalizeModelId('MODEL_PLACEHOLDER_M556')).toBe('gemini-4-helium');
     expect(canonicalizeModelId('MODEL_PLACEHOLDER_M557')).toBe('gemini-4-helium');
+    expect(canonicalizeModelId('MODEL_PLACEHOLDER_M558')).toBe('gemini-4-helium');
+    expect(canonicalizeModelId('MODEL_PLACEHOLDER_M562')).toBe('gemini-4-helium');
+    expect(canonicalizeModelId('gemini-helium-tiered-xhigh')).toBe('gemini-4-helium');
     expect(formatModelDisplayName('MODEL_PLACEHOLDER_M557')).toBe('Gemini 4 Helium');
     expect(canonicalizeModelId('o1-pro')).toBe('o1-pro');
     expect(canonicalizeModelId('o1-2024-12-17')).toBe('o1');

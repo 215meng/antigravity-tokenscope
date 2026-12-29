@@ -1,5 +1,6 @@
 import esbuild from 'esbuild';
 import * as fs from 'fs';
+import { createRequire } from 'module';
 import * as os from 'os';
 import * as path from 'path';
 import * as vm from 'vm';
@@ -9,6 +10,7 @@ import { checkVersionConsistency } from './bump-version.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
+const nodeRequire = createRequire(import.meta.url);
 
 const KNOWN_USAGE_KEYS = new Set([
   'inputTokens',
@@ -33,7 +35,12 @@ const KNOWN_USAGE_KEYS = new Set([
   'responseHeader'
 ]);
 
+const EXCLUDED_NAMES = new Set(['.ds_store', 'thumbs.db', 'transcript_full.jsonl']);
 const EXCLUDED_BRAIN_DIRS = new Set(['tempmediastorage']);
+const TEXT_EXTENSIONS = new Set(['.json', '.jsonl', '.md', '.txt', '.log', '.yaml', '.yml']);
+const SUSPECT_MODEL_PATTERN = /model_placeholder_|"unknown"/i;
+const HAS_NONEMPTY_MODEL_PATTERN = /"(?:responseModel|model)"\s*:\s*"[^"]+"/;
+const USAGE_KEY_CAPTURE_PATTERN = /"([^"\\]+)"\s*:/g;
 
 function parseCliArgs(argv) {
   const args = {
@@ -101,7 +108,8 @@ function loadCoreHelpersInMemory() {
   const virtualEntry = [
     `import { canonicalizeModelId } from './src/modelAliases';`,
     `import { LiteLlmPricingCatalog } from './src/pricing/litellmPricing';`,
-    `export { canonicalizeModelId, LiteLlmPricingCatalog };`
+    `import { loadConversationSummariesIndex, resolveConversationLabel, isUuidLabel } from './src/rpc/conversationSummariesReader';`,
+    `export { canonicalizeModelId, LiteLlmPricingCatalog, loadConversationSummariesIndex, resolveConversationLabel, isUuidLabel };`
   ].join('\n');
 
   const built = esbuild.buildSync({
@@ -114,7 +122,8 @@ function loadCoreHelpersInMemory() {
     write: false,
     platform: 'node',
     format: 'cjs',
-    target: ['node20']
+    target: ['node20'],
+    external: ['node:sqlite']
   });
 
   const code = built.outputFiles[0].text;
@@ -123,6 +132,7 @@ function loadCoreHelpersInMemory() {
   fn.runInNewContext({
     module: mod,
     exports: mod.exports,
+    require: nodeRequire,
     console,
     process,
     fetch: globalThis.fetch
@@ -162,6 +172,39 @@ function loadAllPersistedSessions(dataDir) {
   return { sessions: merged, lastPollAt, corruptFiles };
 }
 
+function hasTextEvidenceInDir(dirPath) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+
+  for (const entry of entries) {
+    const lowerName = entry.name.toLowerCase();
+    if (EXCLUDED_NAMES.has(lowerName) || entry.name.endsWith('~')) {
+      continue;
+    }
+
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      if (lowerName === 'chunks' && path.basename(dirPath).toLowerCase() === 'logs') {
+        continue;
+      }
+      if (hasTextEvidenceInDir(fullPath)) {
+        return true;
+      }
+      continue;
+    }
+
+    if (TEXT_EXTENSIONS.has(path.extname(lowerName))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function collectDiskSessionIds(sessionRoot) {
   const diskIds = new Set();
   const brainDir = path.join(sessionRoot, 'brain');
@@ -169,7 +212,10 @@ function collectDiskSessionIds(sessionRoot) {
     try {
       for (const entry of fs.readdirSync(brainDir, { withFileTypes: true })) {
         if (entry.isDirectory() && !entry.name.startsWith('.') && !EXCLUDED_BRAIN_DIRS.has(entry.name.toLowerCase())) {
-          diskIds.add(entry.name);
+          const sessionDir = path.join(brainDir, entry.name);
+          if (hasTextEvidenceInDir(sessionDir)) {
+            diskIds.add(entry.name);
+          }
         }
       }
     } catch {
@@ -180,14 +226,69 @@ function collectDiskSessionIds(sessionRoot) {
   if (fs.existsSync(convDir)) {
     try {
       for (const entry of fs.readdirSync(convDir, { withFileTypes: true })) {
-        if (entry.isFile() && entry.name.endsWith('.db')) {
-          diskIds.add(entry.name.slice(0, -3));
+        if (!entry.isFile()) continue;
+        const match = entry.name.match(/^(.+)\.(db|pb)$/i);
+        if (match?.[1]) {
+          diskIds.add(match[1]);
         }
       }
     } catch {
     }
   }
   return diskIds;
+}
+
+function hasOnlyKnownFlatUsageKeys(trimmedLine) {
+  let searchFrom = 0;
+  while (true) {
+    const usageIdx = trimmedLine.indexOf('"usage"', searchFrom);
+    if (usageIdx === -1) {
+      return true;
+    }
+    const colonIdx = trimmedLine.indexOf(':', usageIdx + 7);
+    if (colonIdx === -1) {
+      return false;
+    }
+    let openIdx = colonIdx + 1;
+    while (openIdx < trimmedLine.length && (trimmedLine[openIdx] === ' ' || trimmedLine[openIdx] === '\t')) {
+      openIdx += 1;
+    }
+    if (trimmedLine[openIdx] !== '{') {
+      // Null/non-object usage value: safe to skip, keep scanning for any later "usage"
+      searchFrom = openIdx + 1;
+      continue;
+    }
+    const closeIdx = trimmedLine.indexOf('}', openIdx + 1);
+    if (closeIdx === -1) {
+      return false;
+    }
+    const body = trimmedLine.slice(openIdx + 1, closeIdx);
+    // Nested object inside usage (e.g. responseHeader): fall back to full JSON.parse
+    if (body.includes('{')) {
+      return false;
+    }
+    USAGE_KEY_CAPTURE_PATTERN.lastIndex = 0;
+    let match;
+    while ((match = USAGE_KEY_CAPTURE_PATTERN.exec(body)) !== null) {
+      if (!KNOWN_USAGE_KEYS.has(match[1])) {
+        return false;
+      }
+    }
+    searchFrom = closeIdx + 1;
+  }
+}
+
+function shouldParseUsageLine(trimmedLine) {
+  if (SUSPECT_MODEL_PATTERN.test(trimmedLine)) {
+    return true;
+  }
+  if (!HAS_NONEMPTY_MODEL_PATTERN.test(trimmedLine)) {
+    return true;
+  }
+  if (!hasOnlyKnownFlatUsageKeys(trimmedLine)) {
+    return true;
+  }
+  return false;
 }
 
 function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId, options = {}) {
@@ -232,6 +333,7 @@ function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId, options = {}
     for (const line of content.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
+      if (!shouldParseUsageLine(trimmed)) continue;
       let obj;
       try {
         obj = JSON.parse(trimmed);
@@ -303,8 +405,15 @@ function scanRawRpcUsageArtifacts(sessionRoot, canonicalizeModelId, options = {}
 export function runHealthCheck(options = {}) {
   const sessionRoot = options.sessionRoot ?? path.join(os.homedir(), '.gemini', 'antigravity');
   const startMs = performance.now();
-  const { canonicalizeModelId, LiteLlmPricingCatalog } = loadCoreHelpersInMemory();
+  const {
+    canonicalizeModelId,
+    LiteLlmPricingCatalog,
+    loadConversationSummariesIndex,
+    resolveConversationLabel,
+    isUuidLabel
+  } = loadCoreHelpersInMemory();
   const pricingCatalog = new LiteLlmPricingCatalog();
+  const summariesIndex = loadConversationSummariesIndex(sessionRoot);
 
   // 1. Version consistency & installed plugin version
   const versionCheck = checkVersionConsistency(ROOT_DIR);
@@ -342,8 +451,8 @@ export function runHealthCheck(options = {}) {
   let recentRpc = 0;
   let recentFilesystem = 0;
   let activeUuidLabelCount = 0;
+  let runtimeUuidLabelCount = 0;
   let totalSnapshots = 0;
-  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   const modelStats = new Map();
 
@@ -353,8 +462,15 @@ export function runHealthCheck(options = {}) {
     else {
       activeCount += 1;
       const lbl = typeof sess?.latest?.label === 'string' ? sess.latest.label.trim() : '';
-      if (!lbl || uuidRegex.test(lbl)) {
+      if (!lbl || isUuidLabel(lbl)) {
         activeUuidLabelCount += 1;
+      }
+      const sid = typeof sess?.latest?.sessionId === 'string' ? sess.latest.sessionId : '';
+      const resolved = sid
+        ? resolveConversationLabel(lbl || undefined, sid, summariesIndex).label
+        : lbl;
+      if (!resolved || isUuidLabel(resolved)) {
+        runtimeUuidLabelCount += 1;
       }
     }
 
@@ -423,14 +539,19 @@ export function runHealthCheck(options = {}) {
   const unmappedModels = Array.from(unmappedMap.values()).sort((a, b) => b.tokens - a.tokens);
   unpricedBaselineModels.sort((a, b) => b.tokens - a.tokens);
 
-  // 4. Dedup index health (v2 primary, detect legacy v1)
+  // 4. Dedup index health (v3 primary, compatible with legacy v2/v1)
+  const dedupV3Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v3.json');
   const dedupV2Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v2.json');
   const dedupV1Path = path.join(sessionRoot, '.token-monitor', 'dedup-index.v1.json');
-  const activeDedupPath = fs.existsSync(dedupV2Path) ? dedupV2Path : dedupV1Path;
+  const hasV3 = fs.existsSync(dedupV3Path);
+  const hasV2 = fs.existsSync(dedupV2Path);
+  const hasV1 = fs.existsSync(dedupV1Path);
+  const activeDedupPath = hasV3 ? dedupV3Path : (hasV2 ? dedupV2Path : dedupV1Path);
   let dedupIndex = {
     exists: false,
-    versionFile: fs.existsSync(dedupV2Path) ? 'v2' : (fs.existsSync(dedupV1Path) ? 'v1' : null),
-    hasLegacyV1: fs.existsSync(dedupV1Path),
+    versionFile: hasV3 ? 'v3' : (hasV2 ? 'v2' : (hasV1 ? 'v1' : null)),
+    hasLegacyV2: hasV3 && hasV2,
+    hasLegacyV1: hasV1,
     sizeBytes: 0,
     indexedSessions: 0,
     schemaVersion: null,
@@ -455,6 +576,7 @@ export function runHealthCheck(options = {}) {
   const summariesDbPath = path.join(sessionRoot, 'conversation_summaries.db');
   const summariesDbExists = fs.existsSync(summariesDbPath);
   const activeReadablePct = activeCount > 0 ? Number((((activeCount - activeUuidLabelCount) / activeCount) * 100).toFixed(1)) : 100;
+  const runtimeReadablePct = activeCount > 0 ? Number((((activeCount - runtimeUuidLabelCount) / activeCount) * 100).toFixed(1)) : 100;
 
   const estimatedRatio = recent30dCount > 0 ? recentEstimated / recent30dCount : 0;
   const dedupSizeMiB = dedupIndex.sizeBytes / (1024 * 1024);
@@ -508,8 +630,12 @@ export function runHealthCheck(options = {}) {
       stateSizeMiB: Number(stateSizeMiB.toFixed(2)),
       totalSnapshots,
       summariesDbExists,
+      summariesDbAvailable: summariesIndex.dbAvailable,
+      summariesIndexedCount: summariesIndex.byId.size,
       activeUuidLabelCount,
-      activeReadablePct
+      activeReadablePct,
+      runtimeUuidLabelCount,
+      runtimeReadablePct
     }
   };
 }
@@ -562,16 +688,30 @@ function printHumanReport(r) {
     }
   }
 
-  const indexOk = !r.dedupIndex.exists || (!r.dedupIndex.corrupt && r.dedupIndex.schemaVersion === 2 && r.dedupIndex.sizeMiB < 15);
+  const indexOk = !r.dedupIndex.exists || (!r.dedupIndex.corrupt && r.dedupIndex.schemaVersion === 3 && r.dedupIndex.sizeMiB < 15);
+  const legacyHints = [];
+  if (r.dedupIndex.versionFile === 'v3') {
+    if (r.dedupIndex.hasLegacyV2) legacyHints.push('v2');
+    if (r.dedupIndex.hasLegacyV1) legacyHints.push('v1');
+  }
+  const indexNote = r.dedupIndex.versionFile === 'v2'
+    ? ' (旧版 v2 索引，下次刷新将自动升级为紧凑 v3)'
+    : r.dedupIndex.versionFile === 'v1'
+      ? ' (旧版 v1 索引，下次刷新将自动升级为紧凑 v3)'
+      : legacyHints.length > 0
+        ? ` (存在旧版 ${legacyHints.join('/')} 残留索引，下次保存或 reset 将清理)`
+        : '';
   console.log(`${statusTag(indexOk, !r.dedupIndex.corrupt)} 5. 增量去重索引: ` +
     (r.dedupIndex.exists
-      ? `${r.dedupIndex.versionFile} (schema v${r.dedupIndex.schemaVersion}), ${r.dedupIndex.indexedSessions} 会话, ${r.dedupIndex.sizeMiB} MiB` +
-        (r.dedupIndex.hasLegacyV1 && r.dedupIndex.versionFile === 'v2' ? ' (存在旧版 v1 索引，下次 reset 或可安全清理)' : '')
+      ? `${r.dedupIndex.versionFile} (schema v${r.dedupIndex.schemaVersion}), ${r.dedupIndex.indexedSessions} 会话, ${r.dedupIndex.sizeMiB} MiB${indexNote}`
       : '尚未生成 (首次刷新后自动创建)'));
 
   if (r.storage) {
     const storageOk = r.storage.stateSizeMiB < 3.0 && r.storage.totalSnapshots < 10000;
-    console.log(`${statusTag(storageOk, true)} 6. 存储与元数据健康: monitor-state.json ${r.storage.stateSizeMiB} MiB | 快照 ${r.storage.totalSnapshots} 条 | 落盘可读标题 ${r.storage.activeReadablePct}% (裸UUID ${r.storage.activeUuidLabelCount}) | summariesDB=${r.storage.summariesDbExists ? '有' : '无'}`);
+    const summariesLabel = r.storage.summariesDbAvailable
+      ? `有(${r.storage.summariesIndexedCount}条)`
+      : (r.storage.summariesDbExists ? '存在但只读不可用' : '无');
+    console.log(`${statusTag(storageOk, true)} 6. 存储与元数据健康: monitor-state.json ${r.storage.stateSizeMiB} MiB | 快照 ${r.storage.totalSnapshots} 条 | 落盘可读标题 ${r.storage.activeReadablePct}% | 运行时可读标题 ${r.storage.runtimeReadablePct}% (裸UUID ${r.storage.runtimeUuidLabelCount}) | summariesDB=${summariesLabel}`);
   }
   console.log(`----------------------------------------------------------`);
   console.log(`巡检完成，耗时 ${r.elapsedMs} ms`);

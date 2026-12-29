@@ -8,13 +8,21 @@
   import { dashboardRefreshing } from '../lib/dashboardStore';
   import { computeCacheTtlFreshness } from '../lib/deriveDashboardInsights';
   import {
-    exportDashboardCsv,
-    exportDashboardJson,
-    exportDashboardRedactedJson,
-    exportDashboardSessionsCsv
+    exportDashboardCsvWithFallback,
+    exportDashboardJsonWithFallback,
+    exportDashboardRedactedJsonWithFallback,
+    exportDashboardSessionsCsvWithFallback,
+    type ExportOutcome
   } from '../lib/exporters';
-  import { i18n, toggleLocale } from '../lib/i18n';
-  import { cycleThemePreference, themePreference } from '../lib/themeBridge';
+  import { i18n, locale, toggleLocale } from '../lib/i18n';
+  import {
+    preferences,
+    setCurrency,
+    setDailyBudgetUsd,
+    setMonthlyBudgetUsd,
+    setUsdToCnyRate
+  } from '../lib/preferencesStore';
+  import { setThemePreference, themePreference } from '../lib/themeBridge';
   import { vscodeApi } from '../lib/vscodeApi';
 
   export let state: DashboardState;
@@ -23,33 +31,107 @@
 
   let exportFeedback = '';
   let exportMenuOpen = false;
+  let prefsMenuOpen = false;
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let nowTickMs = Date.now();
+  let exportWrapEl: HTMLElement | null = null;
+  let prefsWrapEl: HTMLElement | null = null;
 
-  function showFeedback(fmt: string) {
-    exportFeedback = $i18n.exportSuccess(fmt);
-    if (feedbackTimer) clearTimeout(feedbackTimer);
-    feedbackTimer = setTimeout(() => { exportFeedback = ''; }, 2200);
+  let rateInput = String($preferences.usdToCnyRate);
+  let dailyBudgetInput = $preferences.dailyBudgetUsd !== null ? String($preferences.dailyBudgetUsd) : '';
+  let monthlyBudgetInput = $preferences.monthlyBudgetUsd !== null ? String($preferences.monthlyBudgetUsd) : '';
+
+  $: if (!prefsMenuOpen) {
+    rateInput = String($preferences.usdToCnyRate);
+    dailyBudgetInput = $preferences.dailyBudgetUsd !== null ? String($preferences.dailyBudgetUsd) : '';
+    monthlyBudgetInput = $preferences.monthlyBudgetUsd !== null ? String($preferences.monthlyBudgetUsd) : '';
   }
 
-  function handleExportDailyCsv() {
+  function showFeedback(outcome: ExportOutcome, fmt: string) {
+    exportFeedback =
+      outcome === 'downloaded'
+        ? $i18n.exportSuccess(fmt)
+        : outcome === 'copied'
+          ? $i18n.exportCopiedFallback(fmt)
+          : $i18n.exportFailed;
+    if (feedbackTimer) clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => { exportFeedback = ''; }, 2400);
+  }
+
+  async function handleExportDailyCsv() {
     exportMenuOpen = false;
-    if (exportDashboardCsv(state)) showFeedback('Daily CSV');
+    showFeedback(await exportDashboardCsvWithFallback(state), 'Daily CSV');
   }
 
   async function handleExportSessionsCsv() {
     exportMenuOpen = false;
-    if (await exportDashboardSessionsCsv(state)) showFeedback('Sessions CSV');
+    showFeedback(await exportDashboardSessionsCsvWithFallback(state), 'Sessions CSV');
   }
 
   async function handleExportJson() {
     exportMenuOpen = false;
-    if (await exportDashboardJson(state)) showFeedback('JSON');
+    showFeedback(await exportDashboardJsonWithFallback(state), 'JSON');
   }
 
   async function handleExportRedactedJson() {
     exportMenuOpen = false;
-    if (await exportDashboardRedactedJson(state)) showFeedback('Redacted JSON');
+    showFeedback(await exportDashboardRedactedJsonWithFallback(state), 'Redacted JSON');
+  }
+
+  function toggleExportMenu() {
+    exportMenuOpen = !exportMenuOpen;
+    if (exportMenuOpen) prefsMenuOpen = false;
+  }
+
+  function togglePrefsMenu() {
+    prefsMenuOpen = !prefsMenuOpen;
+    if (prefsMenuOpen) exportMenuOpen = false;
+  }
+
+  function handleDocumentClick(event: MouseEvent) {
+    const target = event.target as Node | null;
+    if (exportMenuOpen && exportWrapEl && target && !exportWrapEl.contains(target)) {
+      exportMenuOpen = false;
+    }
+    if (prefsMenuOpen && prefsWrapEl && target && !prefsWrapEl.contains(target)) {
+      prefsMenuOpen = false;
+    }
+  }
+
+  function handleDocumentKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && (exportMenuOpen || prefsMenuOpen)) {
+      exportMenuOpen = false;
+      prefsMenuOpen = false;
+    }
+  }
+
+  function commitRateInput() {
+    const parsed = Number(rateInput);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      setUsdToCnyRate(parsed);
+    } else {
+      rateInput = String($preferences.usdToCnyRate);
+    }
+  }
+
+  function commitDailyBudget() {
+    const trimmed = dailyBudgetInput.trim();
+    if (!trimmed) {
+      setDailyBudgetUsd(null);
+      return;
+    }
+    const parsed = Number(trimmed);
+    setDailyBudgetUsd(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+  }
+
+  function commitMonthlyBudget() {
+    const trimmed = monthlyBudgetInput.trim();
+    if (!trimmed) {
+      setMonthlyBudgetUsd(null);
+      return;
+    }
+    const parsed = Number(trimmed);
+    setMonthlyBudgetUsd(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
   }
 
   $: isRefreshing = $dashboardRefreshing || state.syncStatus === 'running';
@@ -63,7 +145,7 @@
       ? $i18n.ttlCoolingLabel
       : $i18n.ttlColdLabel;
   $: themeIcon = $themePreference === 'light' ? '☀' : $themePreference === 'dark' ? '☾' : 'A';
-  $: themeLabel = $themePreference === 'light' ? $i18n.themeLight : $themePreference === 'dark' ? $i18n.themeDark : $i18n.themeAuto;
+  $: hasBudgetActive = $preferences.dailyBudgetUsd !== null || $preferences.monthlyBudgetUsd !== null;
 
   let timeRemaining = 0;
   let progress = 0;
@@ -123,6 +205,8 @@
     intervalId = setInterval(tick, 1000);
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
+      document.addEventListener('mousedown', handleDocumentClick);
+      document.addEventListener('keydown', handleDocumentKeydown);
     }
   });
 
@@ -137,6 +221,8 @@
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('mousedown', handleDocumentClick);
+      document.removeEventListener('keydown', handleDocumentKeydown);
     }
   });
 
@@ -208,30 +294,31 @@
       {#if ttlFreshness.state !== 'idle'}
         <div class="ttl-pill ttl-{ttlFreshness.state}" title={$i18n.ttlActiveHint}>
           <span class="ttl-dot"></span>
-          <span>{ttlLabel}</span>
+          <span class="ttl-text">{ttlLabel}</span>
         </div>
       {/if}
 
-      <div class="status-pill {effectiveStatus}" title={state.syncStatus === 'error' ? state.syncMessage : ''}>
+      <div class="status-pill {effectiveStatus}" title={state.syncStatus === 'error' ? state.syncMessage : (isRefreshing ? $i18n.syncRunningLabel : $i18n.syncIdleLabel)}>
         <span class="status-indicator"></span>
         <span class="status-label">{isRefreshing ? $i18n.syncRunningLabel : (state.syncStatus === 'error' && state.syncMessage ? state.syncMessage : $i18n.syncIdleLabel)}</span>
       </div>
 
       {#if exportFeedback}
-        <span class="export-toast">{exportFeedback}</span>
+        <span class="export-toast" role="status">{exportFeedback}</span>
       {/if}
 
       <div class="chip-group">
-        <div class="export-dropdown-wrap">
+        <div class="dropdown-wrap" bind:this={exportWrapEl}>
           <button
             class="chip-btn"
             type="button"
             aria-expanded={exportMenuOpen}
-            on:click={() => exportMenuOpen = !exportMenuOpen}
+            aria-haspopup="menu"
+            on:click={toggleExportMenu}
             title={$i18n.exportMenuLabel}
           >{$i18n.exportMenuLabel} ▾</button>
           {#if exportMenuOpen}
-            <div class="export-menu frosted-card" role="menu">
+            <div class="popover-menu frosted-card" role="menu">
               <button type="button" role="menuitem" on:click={handleExportDailyCsv}>{$i18n.exportDailyCsv}</button>
               <button type="button" role="menuitem" on:click={handleExportSessionsCsv}>{$i18n.exportSessionsCsv}</button>
               <div class="menu-sep"></div>
@@ -240,7 +327,101 @@
             </div>
           {/if}
         </div>
-        <button class="chip-btn" type="button" on:click={cycleThemePreference} title="{$i18n.themeSwitchTitle}: {themeLabel}">{themeIcon}</button>
+
+        <div class="dropdown-wrap" bind:this={prefsWrapEl}>
+          <button
+            class="chip-btn"
+            class:has-indicator={hasBudgetActive || $preferences.currency === 'CNY'}
+            type="button"
+            aria-expanded={prefsMenuOpen}
+            aria-haspopup="dialog"
+            on:click={togglePrefsMenu}
+            title={$i18n.preferencesTitle}
+          >{themeIcon} {$preferences.currency === 'CNY' ? '¥' : '$'} ▾</button>
+          {#if prefsMenuOpen}
+            <div class="prefs-popover frosted-card" role="dialog" aria-label={$i18n.preferencesTitle}>
+              <div class="prefs-header">
+                <span class="prefs-title">{$i18n.preferencesTitle}</span>
+              </div>
+
+              <div class="prefs-row">
+                <span class="prefs-label">{$i18n.themeLabel}</span>
+                <div class="prefs-seg" role="group">
+                  <button type="button" class:active={$themePreference === 'auto'} on:click={() => setThemePreference('auto')}>{$i18n.themeAuto}</button>
+                  <button type="button" class:active={$themePreference === 'light'} on:click={() => setThemePreference('light')}>{$i18n.themeLight}</button>
+                  <button type="button" class:active={$themePreference === 'dark'} on:click={() => setThemePreference('dark')}>{$i18n.themeDark}</button>
+                </div>
+              </div>
+
+              <div class="prefs-row">
+                <span class="prefs-label">{$i18n.currencyLabel}</span>
+                <div class="prefs-seg" role="group">
+                  <button type="button" class:active={$preferences.currency === 'USD'} on:click={() => setCurrency('USD')}>USD $</button>
+                  <button type="button" class:active={$preferences.currency === 'CNY'} on:click={() => setCurrency('CNY')}>CNY ¥</button>
+                </div>
+              </div>
+
+              {#if $preferences.currency === 'CNY'}
+                <label class="prefs-row">
+                  <span class="prefs-label">{$i18n.fxRateLabel}</span>
+                  <input
+                    class="prefs-input"
+                    type="number"
+                    step="0.05"
+                    min="0.1"
+                    max="100"
+                    bind:value={rateInput}
+                    on:change={commitRateInput}
+                    on:blur={commitRateInput}
+                  />
+                </label>
+              {/if}
+
+              <div class="menu-sep"></div>
+
+              <label class="prefs-row">
+                <span class="prefs-label">{$i18n.dailyBudgetLabel}</span>
+                <input
+                  class="prefs-input"
+                  type="number"
+                  step="1"
+                  min="0"
+                  placeholder={$i18n.budgetPlaceholder}
+                  bind:value={dailyBudgetInput}
+                  on:change={commitDailyBudget}
+                  on:blur={commitDailyBudget}
+                />
+              </label>
+
+              <label class="prefs-row">
+                <span class="prefs-label">{$i18n.monthlyBudgetLabel}</span>
+                <input
+                  class="prefs-input"
+                  type="number"
+                  step="5"
+                  min="0"
+                  placeholder={$i18n.budgetPlaceholder}
+                  bind:value={monthlyBudgetInput}
+                  on:change={commitMonthlyBudget}
+                  on:blur={commitMonthlyBudget}
+                />
+              </label>
+
+              <div class="menu-sep"></div>
+
+              <div class="prefs-row">
+                <span class="prefs-label">{$i18n.languageLabel}</span>
+                <div class="prefs-seg" role="group">
+                  <button type="button" class:active={$locale === 'zh'} on:click={() => { if ($locale !== 'zh') toggleLocale(); }}>中文</button>
+                  <button type="button" class:active={$locale === 'en'} on:click={() => { if ($locale !== 'en') toggleLocale(); }}>EN</button>
+                </div>
+              </div>
+
+              <div class="prefs-footnote">{$i18n.shortcutsHint}</div>
+            </div>
+          {/if}
+        </div>
+
         <button class="chip-btn" type="button" on:click={toggleLocale} title={$i18n.langSwitchTitle}>{$i18n.langSwitchLabel}</button>
       </div>
 
@@ -248,7 +429,7 @@
         <svg class="refresh-icon" class:spinning={isRefreshing} width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M13.451 5.609l-.579-.939-1.068.812-.076.094c.335.57.528 1.236.528 1.949 0 2.044-1.6 3.703-3.588 3.703-1.987 0-3.599-1.659-3.599-3.703C5.069 5.481 6.681 3.822 8.668 3.822c.32 0 .631.047.926.131l-.85.85h2.932V1.87l-.907.906A5.266 5.266 0 008.668 2.12c-2.898 0-5.244 2.421-5.244 5.405 0 2.985 2.346 5.405 5.244 5.405 2.898 0 5.244-2.42 5.244-5.405a5.44 5.44 0 00-.461-2.176v.26z"/>
         </svg>
-        <span>{isRefreshing ? $i18n.refreshingNow : $i18n.refreshNow}</span>
+        <span class="refresh-text">{isRefreshing ? $i18n.refreshingNow : $i18n.refreshNow}</span>
       </button>
     </div>
   </div>
@@ -269,7 +450,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     overflow: visible;
   }
   .top-bar::after {
@@ -314,6 +495,8 @@
     letter-spacing: -0.01em;
     color: var(--text-strong);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .subtitle {
     font-size: 11px;
@@ -356,7 +539,7 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 7px;
     min-width: 0;
   }
   .chip-group {
@@ -366,17 +549,18 @@
     border-radius: var(--radius-sm);
     background: var(--surface-subtle);
     position: relative;
+    flex-shrink: 0;
   }
-  .export-dropdown-wrap {
+  .dropdown-wrap {
     position: relative;
     display: inline-flex;
     border-right: 1px solid var(--surface-line);
   }
-  .export-menu {
+  .popover-menu {
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
-    min-width: 158px;
+    min-width: 162px;
     padding: 4px;
     display: flex;
     flex-direction: column;
@@ -385,7 +569,7 @@
     z-index: 200;
     box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
   }
-  .export-menu button {
+  .popover-menu button {
     border: none;
     background: transparent;
     color: var(--text-strong);
@@ -396,13 +580,89 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .export-menu button:hover {
+  .popover-menu button:hover {
     background: var(--pill-active-bg);
+  }
+  .prefs-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 268px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    background: var(--popover-bg);
+    z-index: 210;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.24);
+  }
+  .prefs-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .prefs-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-strong);
+  }
+  .prefs-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .prefs-label {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .prefs-seg {
+    display: inline-flex;
+    border: 1px solid var(--surface-line);
+    border-radius: 999px;
+    padding: 2px;
+    background: var(--surface-subtle);
+  }
+  .prefs-seg button {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .prefs-seg button.active {
+    background: var(--pill-active-bg);
+    border-color: var(--pill-active-border);
+    color: var(--text-strong);
+    font-weight: 600;
+  }
+  .prefs-input {
+    width: 96px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--surface-subtle);
+    color: var(--text-strong);
+    font-size: 11px;
+    font-family: var(--code-font);
+    text-align: right;
+  }
+  .prefs-footnote {
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.4;
+    padding-top: 2px;
+    border-top: 1px solid var(--surface-line);
   }
   .menu-sep {
     height: 1px;
     background: var(--surface-line);
-    margin: 3px 6px;
+    margin: 2px 2px;
   }
   .ttl-pill {
     display: inline-flex;
@@ -418,6 +678,7 @@
     background: var(--surface-subtle);
     color: var(--muted);
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .ttl-dot {
     width: 6px;
@@ -449,6 +710,7 @@
     font-weight: 500;
     cursor: pointer;
     height: 26px;
+    white-space: nowrap;
     transition: background 160ms, color 160ms;
   }
   .chip-btn:last-child {
@@ -457,6 +719,9 @@
   .chip-btn:hover {
     background: var(--pill-active-bg);
     color: var(--text-strong);
+  }
+  .chip-btn.has-indicator {
+    color: var(--accent-text);
   }
   .refresh-btn {
     display: inline-flex;
@@ -472,6 +737,7 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: border-color 180ms var(--ease-spring), background 180ms, transform 180ms var(--ease-spring);
   }
   .refresh-btn:hover:not(:disabled) {
@@ -500,8 +766,10 @@
     font-size: 11px;
     font-weight: 500;
     background: var(--surface-subtle);
-    max-width: 140px;
+    max-width: 132px;
     white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
   }
   .status-label {
     overflow: hidden;
@@ -575,6 +843,15 @@
     font-variant-numeric: tabular-nums;
   }
 
+  @media (max-width: 1340px) {
+    .status-label {
+      display: none;
+    }
+    .status-pill {
+      padding: 0 7px;
+      flex-shrink: 0;
+    }
+  }
   @media (max-width: 1200px) {
     .top-bar-wrap {
       padding: 10px var(--spacing-md) 0;
@@ -582,8 +859,11 @@
     .subtitle {
       display: none;
     }
+    .ttl-text {
+      display: none;
+    }
   }
-  @media (max-width: 900px) {
+  @media (max-width: 960px) {
     .top-bar {
       grid-template-columns: 1fr;
       justify-items: center;
@@ -596,6 +876,9 @@
     }
     .status-pill {
       display: none;
+    }
+    .ttl-text {
+      display: inline;
     }
   }
 </style>

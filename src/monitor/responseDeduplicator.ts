@@ -13,9 +13,9 @@ import {
   DEDUP_INDEX_SCHEMA_VERSION,
   loadDedupIndex,
   saveDedupIndex,
+  type CompactDedupClaims,
   type DedupedSessionSnapshot,
   type DedupIndexFile,
-  type DedupRequestClaim,
   type DedupSessionIndexEntry
 } from './dedupIndex';
 import { ANALYSIS_SIGNATURE_VERSION } from './sourceResolver';
@@ -127,7 +127,7 @@ export async function deduplicateSessionsFromArtifacts(
 }
 
 /**
- * Incremental cross-session deduplication backed by `.token-monitor/dedup-index.v2.json`.
+ * Incremental cross-session deduplication backed by `.token-monitor/dedup-index.v3.json`.
  * Only re-reads and recomputes dirty sessions plus any sibling sessions whose requestId
  * ownership changed; produces outputs strictly equivalent to `deduplicateSessionsFromArtifacts`.
  */
@@ -148,13 +148,11 @@ export async function deduplicateSessionsIncremental(
   }
 
   const currentTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-  const [existingIndex, currentSignatures] = await Promise.all([
-    loadDedupIndex(sessionRoot, {
-      analysisSignatureVersion: ANALYSIS_SIGNATURE_VERSION,
-      timeZone: currentTimeZone
-    }),
-    collectSessionSignatures(sessionRoot, sessions)
-  ]);
+  const existingIndex = await loadDedupIndex(sessionRoot, {
+    analysisSignatureVersion: ANALYSIS_SIGNATURE_VERSION,
+    timeZone: currentTimeZone
+  });
+  const currentSignatures = await collectSessionSignatures(sessionRoot, sessions, 32, existingIndex);
 
   const changedSessionIds = new Set<string>();
   for (const [sessionId] of sessionEntries) {
@@ -166,7 +164,8 @@ export async function deduplicateSessionsIncremental(
       || entry.signature !== sigInfo.signature
       || entry.hasUsageFile !== sigInfo.hasUsageFile
       || entry.snapshot === undefined
-      || !Array.isArray(entry.requestClaims)
+      || !Array.isArray(entry.nativeIds)
+      || !Array.isArray(entry.nonNativeIds)
     ) {
       changedSessionIds.add(sessionId);
     }
@@ -200,13 +199,16 @@ export async function deduplicateSessionsIncremental(
   }
 
   const parsedBySession = new Map<string, ParsedRequestRecord[]>();
-  const claimsBySession = new Map<string, DedupRequestClaim[]>();
+  const claimsBySession = new Map<string, CompactDedupClaims>();
 
   for (const [sessionId] of sessionEntries) {
     const sigInfo = currentSignatures.get(sessionId);
     if (!changedSessionIds.has(sessionId)) {
-      const cachedClaims = existingIndex?.sessions[sessionId]?.requestClaims ?? [];
-      claimsBySession.set(sessionId, cachedClaims);
+      const cached = existingIndex?.sessions[sessionId];
+      claimsBySession.set(sessionId, {
+        nativeIds: cached?.nativeIds ?? [],
+        nonNativeIds: cached?.nonNativeIds ?? []
+      });
       continue;
     }
 
@@ -215,27 +217,27 @@ export async function deduplicateSessionsIncremental(
       const records = await readSessionUsageRecords(usagePath);
       if (records) {
         parsedBySession.set(sessionId, records);
-        claimsBySession.set(sessionId, extractRequestClaims(sessionId, records));
+        claimsBySession.set(sessionId, extractCompactClaims(sessionId, records));
         continue;
       }
     }
-    claimsBySession.set(sessionId, []);
+    claimsBySession.set(sessionId, { nativeIds: [], nonNativeIds: [] });
   }
 
   const previousOwnerByRequestId = new Map<string, RequestOwner>();
   if (existingIndex) {
     for (const [prevSessionId, entry] of Object.entries(existingIndex.sessions)) {
-      if (!Array.isArray(entry.requestClaims)) {
+      if (!Array.isArray(entry.nativeIds) || !Array.isArray(entry.nonNativeIds)) {
         continue;
       }
-      registerClaimsOwnership(previousOwnerByRequestId, prevSessionId, entry.lastModifiedMs || 0, entry.requestClaims);
+      registerCompactClaimsOwnership(previousOwnerByRequestId, prevSessionId, entry.lastModifiedMs || 0, entry);
     }
   }
 
   const ownerByRequestId = new Map<string, RequestOwner>();
   for (const [sessionId, persisted] of sessionEntries) {
-    const claims = claimsBySession.get(sessionId) ?? [];
-    registerClaimsOwnership(ownerByRequestId, sessionId, persisted.latest.lastModifiedMs || 0, claims);
+    const claims = claimsBySession.get(sessionId) ?? { nativeIds: [], nonNativeIds: [] };
+    registerCompactClaimsOwnership(ownerByRequestId, sessionId, persisted.latest.lastModifiedMs || 0, claims);
   }
 
   const recomputeSessionIds = new Set<string>(changedSessionIds);
@@ -277,7 +279,7 @@ export async function deduplicateSessionsIncremental(
 
   for (const [sessionId, persisted] of sessionEntries) {
     const sigInfo = currentSignatures.get(sessionId)!;
-    const claims = claimsBySession.get(sessionId) ?? [];
+    const claims = claimsBySession.get(sessionId) ?? { nativeIds: [], nonNativeIds: [] };
 
     if (!recomputeSessionIds.has(sessionId) && existingIndex?.sessions[sessionId]) {
       const cachedEntry = existingIndex.sessions[sessionId];
@@ -302,9 +304,13 @@ export async function deduplicateSessionsIncremental(
         signature: sigInfo.signature,
         lastModifiedMs: persisted.latest.lastModifiedMs || 0,
         hasUsageFile: sigInfo.hasUsageFile,
-        requestClaims: claims,
+        nativeIds: claims.nativeIds,
+        nonNativeIds: claims.nonNativeIds,
         snapshot
       };
+    } else if (existingIndex?.sessions[sessionId]) {
+      // Preserve previous cache entry on transient SQLite read error to prevent ownership thrashing
+      nextIndexSessions[sessionId] = existingIndex.sessions[sessionId];
     }
 
     if (snapshot) {
@@ -353,7 +359,7 @@ function applyDedupedSnapshot(
   };
 }
 
-function extractRequestClaims(sessionId: string, records: ParsedRequestRecord[]): DedupRequestClaim[] {
+function extractCompactClaims(sessionId: string, records: ParsedRequestRecord[]): CompactDedupClaims {
   const claimMap = new Map<string, boolean>();
   for (const record of records) {
     if (!record.requestId) {
@@ -365,25 +371,40 @@ function extractRequestClaims(sessionId: string, records: ParsedRequestRecord[])
       claimMap.set(record.requestId, isNative);
     }
   }
-  const claims: DedupRequestClaim[] = [];
+  const nativeIds: string[] = [];
+  const nonNativeIds: string[] = [];
   for (const [requestId, isNative] of claimMap.entries()) {
-    claims.push({ requestId, isNative });
+    if (isNative) {
+      nativeIds.push(requestId);
+    } else {
+      nonNativeIds.push(requestId);
+    }
   }
-  return claims;
+  return { nativeIds, nonNativeIds };
 }
 
-function registerClaimsOwnership(
+function registerCompactClaimsOwnership(
   ownerByRequestId: Map<string, RequestOwner>,
   sessionId: string,
   sessionMtime: number,
-  claims: DedupRequestClaim[]
+  claims: CompactDedupClaims
 ): void {
-  for (const claim of claims) {
-    const currentOwner = ownerByRequestId.get(claim.requestId);
-    if (!currentOwner || shouldTransferOwnership(currentOwner, sessionId, claim.isNative, sessionMtime)) {
-      ownerByRequestId.set(claim.requestId, {
+  for (const requestId of claims.nativeIds) {
+    const currentOwner = ownerByRequestId.get(requestId);
+    if (!currentOwner || shouldTransferOwnership(currentOwner, sessionId, true, sessionMtime)) {
+      ownerByRequestId.set(requestId, {
         sessionId,
-        isNative: claim.isNative,
+        isNative: true,
+        lastModifiedMs: sessionMtime
+      });
+    }
+  }
+  for (const requestId of claims.nonNativeIds) {
+    const currentOwner = ownerByRequestId.get(requestId);
+    if (!currentOwner || shouldTransferOwnership(currentOwner, sessionId, false, sessionMtime)) {
+      ownerByRequestId.set(requestId, {
+        sessionId,
+        isNative: false,
         lastModifiedMs: sessionMtime
       });
     }
@@ -726,7 +747,7 @@ async function loadSessionStepTimestamps(
         const db = new DatabaseSyncCtor(dbPath, { open: true, readOnly: true });
         try {
           if (typeof db.exec === 'function') {
-            db.exec('PRAGMA busy_timeout = 200');
+            db.exec('PRAGMA busy_timeout = 1000');
           }
           const rows = db.prepare('SELECT idx, metadata FROM steps').all() as Array<{
             idx: number;

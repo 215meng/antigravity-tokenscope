@@ -288,6 +288,41 @@ export type TranslationDict = {
   workspaceUnbound: string;
   avgLineLabel: string;
   ttlActiveHint: string;
+
+  // v1.6.0 additions
+  showAllWorkspaces: (n: number) => string;
+  collapseWorkspaces: string;
+  preferencesLabel: string;
+  preferencesTitle: string;
+  currencyLabel: string;
+  fxRateLabel: string;
+  dailyBudgetLabel: string;
+  monthlyBudgetLabel: string;
+  budgetPlaceholder: string;
+  budgetUsedLabel: (pct: number) => string;
+  budgetExceededLabel: string;
+  budgetProjectedOverLabel: string;
+  themeLabel: string;
+  languageLabel: string;
+  viewBars: string;
+  viewMatrix: string;
+  colModel: string;
+  colTokens: string;
+  colEffRate: string;
+  colSavings: string;
+  viewDaySessions: string;
+  dateFilterChip: (date: string) => string;
+  copyIdLabel: string;
+  copiedLabel: string;
+  modelsUsedLabel: string;
+  openInDashboard: string;
+  shortcutsHint: string;
+  exportCopiedFallback: (fmt: string) => string;
+  exportFailed: string;
+  sidebarWorkspacesTitle: string;
+  sidebarPeriodToday: string;
+  sidebarPeriodMonth: string;
+  noBudgetConfigured: string;
 };
 
 const ZH_DICT: TranslationDict = {
@@ -527,7 +562,41 @@ const ZH_DICT: TranslationDict = {
   sessionDetailToggle: '展开详情',
   workspaceUnbound: '未绑定工作区',
   avgLineLabel: '均值线',
-  ttlActiveHint: '距最近会话活跃时间（Prompt Cache 5 分钟 TTL 窗口）'
+  ttlActiveHint: '距最近会话活跃时间（Prompt Cache 5 分钟 TTL 窗口）',
+
+  showAllWorkspaces: (n) => `展开全部 ${n} 个工作区`,
+  collapseWorkspaces: '收起',
+  preferencesLabel: '偏好',
+  preferencesTitle: '外观、币种与预算警戒',
+  currencyLabel: '计价币种',
+  fxRateLabel: 'USD → CNY 汇率',
+  dailyBudgetLabel: '日预算 (USD)',
+  monthlyBudgetLabel: '月预算 (USD)',
+  budgetPlaceholder: '留空关闭',
+  budgetUsedLabel: (pct) => `预算 ${pct.toFixed(0)}%`,
+  budgetExceededLabel: '已超预算',
+  budgetProjectedOverLabel: '预计超支',
+  themeLabel: '外观主题',
+  languageLabel: '界面语言',
+  viewBars: '条形',
+  viewMatrix: '矩阵',
+  colModel: '模型',
+  colTokens: 'Token 量',
+  colEffRate: '有效单价',
+  colSavings: '缓存省下',
+  viewDaySessions: '查看当日会话 →',
+  dateFilterChip: (date) => `日期: ${date}`,
+  copyIdLabel: '复制 ID',
+  copiedLabel: '已复制',
+  modelsUsedLabel: '模型',
+  openInDashboard: '在大屏打开',
+  shortcutsHint: '快捷键: 1/2/3 切页 · r 刷新 · / 搜索 · Esc 关闭',
+  exportCopiedFallback: (fmt) => `已复制 ${fmt} 到剪贴板`,
+  exportFailed: '导出失败',
+  sidebarWorkspacesTitle: '项目工作区 Top',
+  sidebarPeriodToday: '今日',
+  sidebarPeriodMonth: '本月',
+  noBudgetConfigured: '未设预算'
 };
 
 const EN_DICT: TranslationDict = {
@@ -767,7 +836,41 @@ const EN_DICT: TranslationDict = {
   sessionDetailToggle: 'Details',
   workspaceUnbound: 'No workspace',
   avgLineLabel: 'Avg',
-  ttlActiveHint: 'Elapsed since last activity (5-minute Prompt Cache TTL window)'
+  ttlActiveHint: 'Elapsed since last activity (5-minute Prompt Cache TTL window)',
+
+  showAllWorkspaces: (n) => `Show all ${n} workspaces`,
+  collapseWorkspaces: 'Collapse',
+  preferencesLabel: 'Prefs',
+  preferencesTitle: 'Appearance, Currency & Budgets',
+  currencyLabel: 'Currency',
+  fxRateLabel: 'USD → CNY Rate',
+  dailyBudgetLabel: 'Daily Budget (USD)',
+  monthlyBudgetLabel: 'Monthly Budget (USD)',
+  budgetPlaceholder: 'Off',
+  budgetUsedLabel: (pct) => `${pct.toFixed(0)}% of budget`,
+  budgetExceededLabel: 'Over budget',
+  budgetProjectedOverLabel: 'Proj. over',
+  themeLabel: 'Theme',
+  languageLabel: 'Language',
+  viewBars: 'Bars',
+  viewMatrix: 'Matrix',
+  colModel: 'Model',
+  colTokens: 'Tokens',
+  colEffRate: 'Eff. Rate',
+  colSavings: 'Saved',
+  viewDaySessions: "View day's sessions →",
+  dateFilterChip: (date) => `Date: ${date}`,
+  copyIdLabel: 'Copy ID',
+  copiedLabel: 'Copied',
+  modelsUsedLabel: 'Models',
+  openInDashboard: 'Open in Dashboard',
+  shortcutsHint: 'Shortcuts: 1/2/3 tabs · r refresh · / search · Esc close',
+  exportCopiedFallback: (fmt) => `Copied ${fmt} to clipboard`,
+  exportFailed: 'Export failed',
+  sidebarWorkspacesTitle: 'Top Workspaces',
+  sidebarPeriodToday: 'Today',
+  sidebarPeriodMonth: 'Month',
+  noBudgetConfigured: 'No budget'
 };
 
 export const i18n = derived(locale, ($locale) => ($locale === 'en' ? EN_DICT : ZH_DICT));

@@ -18,7 +18,10 @@ const PLACEHOLDER_MODEL_MAP: Record<string, string> = {
   'MODEL_PLACEHOLDER_M532': 'gemini-4-neon',
   'MODEL_PLACEHOLDER_M533': 'gemini-4-neon',
   'MODEL_PLACEHOLDER_M537': 'orchestrator-neon',
+  'MODEL_PLACEHOLDER_M556': 'gemini-4-helium',
   'MODEL_PLACEHOLDER_M557': 'gemini-4-helium',
+  'MODEL_PLACEHOLDER_M558': 'gemini-4-helium',
+  'MODEL_PLACEHOLDER_M562': 'gemini-4-helium',
   'MODEL_PLACEHOLDER_M668': 'orchestrator-argon',
   'MODEL_PLACEHOLDER_M669': 'gemini-4-hydrogen-orchestrator',
   'MODEL_PLACEHOLDER_M670': 'gemini-4-carbon',
@@ -180,7 +183,7 @@ export function canonicalizeModelId(rawModel?: string): string {
     return 'gemini-4-carbon';
   }
 
-  if (/gemini.*4.*helium|\bhelium\b|m557/i.test(normalized)) {
+  if (/gemini.*4.*helium|\bhelium\b|m556|m557|m558|m562/i.test(normalized)) {
     return 'gemini-4-helium';
   }
 
